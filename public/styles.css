@@ -614,6 +614,12 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
 .account-security-actions .button { min-height:42px; padding:8px; font-size:11px; }
 .auth-help { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
 .app-version { text-align:center; margin-top:12px; opacity:.8; }
+.security-strip { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:16px; border:1px solid var(--line,#d7dce5); background:#fff; }
+.security-strip-icon { display:flex; align-items:center; justify-content:center; width:36px; height:36px; flex:0 0 36px; border-radius:12px; background:rgba(16,185,129,.12); color:#0f766e; }
+.security-strip-copy { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.security-strip-copy strong { font-size:12px; }
+.security-strip-copy span { font-size:11px; color:var(--muted); line-height:1.4; }
+.security-strip .text-button { margin-left:auto; white-space:nowrap; }
 .recovery-panel { margin:12px 0 4px; padding:12px 14px; border:1px dashed var(--line,#d7dce5); border-radius:12px; background:rgba(15,23,42,.03); }
 .recovery-panel strong { display:block; font-size:13px; }
 .recovery-panel p { margin:4px 0 8px; color:var(--muted); font-size:12px; line-height:1.5; }

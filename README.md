@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.4.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.5.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 ## Rolling back a bad deploy
 
@@ -124,7 +124,7 @@ npx wrangler d1 execute ledgerly --remote \
 
 Then register the same email again to re-enroll a new authenticator. Deleting the account's rows also works, at the cost of its transaction history.
 
-The profile, second-factor status, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
+The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
 
 Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
 
@@ -151,6 +151,21 @@ npm run deploy
 ```
 
 The export is plain SQL built from the live tables, and its `DELETE FROM` lines replace existing rows, so replay it only into an empty or disposable database. It contains password hashes, authenticator secrets, session tokens, and recovery-code hashes: keep `.d1-export/` private (it is gitignored) and delete the file once the import succeeds.
+
+## Two accounts side by side
+
+`wrangler.secondary.jsonc` is a copy of the deployment config aimed at a second Cloudflare account, so both can run the same code without editing the original file.
+
+1. Log in to the second account (`npx wrangler login`), then `npx wrangler whoami` for its **Account ID**.
+2. `npx wrangler d1 create ledgerly` and copy the printed `database_id`.
+3. Put both values into `wrangler.secondary.jsonc`, replacing the placeholders.
+4. `npm run db:migrate:secondary` then `npm run deploy:secondary`.
+
+Neither account's secrets are stored in the repo; `wrangler.jsonc` stays pointed at the original account, so `npm run deploy` is unaffected. To copy data into the second account, replay an export with the secondary config:
+
+```bash
+npx wrangler d1 execute ledgerly --remote --config wrangler.secondary.jsonc --file=.d1-export/ledgerly-data.sql
+```
 
 ## Bound bank accounts
 

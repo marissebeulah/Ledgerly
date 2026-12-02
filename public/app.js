@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.5.0";
 
 const state = {
   cashInAmount: 5000,
@@ -107,6 +107,12 @@ function dashboardView() {
           <p>Balance is <strong id="lowFloatAmount"></strong>, below the recommended float of <strong id="lowFloatThreshold"></strong>.</p>
           <div class="alert-actions"><button class="button small danger" id="topUpButton">${icon("add_circle")} One-Tap Top-Up</button><span>Min deposit ₱5k</span></div>
         </div>
+      </section>
+
+      <section class="security-strip" id="securityStrip">
+        <div class="security-strip-icon">${icon("verified_user")}</div>
+        <div class="security-strip-copy"><strong>Sign-in protection</strong><span id="securityStripText">Checking your security settings…</span></div>
+        <button class="text-button" id="securityStripButton">Manage ›</button>
       </section>
 
       <section class="primary-actions">
@@ -323,6 +329,8 @@ function bindView(view) {
       eyeToggle.setAttribute("aria-label", state.hideBalances ? "Show balance" : "Hide balance");
       eyeToggle.innerHTML = `${icon(state.hideBalances ? "visibility_off" : "visibility")}`;
     });
+    document.getElementById("securityStripButton")?.addEventListener("click", openAccountCenter);
+    loadSecurityStatus();
     document.getElementById("topUpButton")?.addEventListener("click", () => openTopUp());
     document.querySelectorAll('[data-action="topup"]').forEach(button => button.addEventListener("click", openTopUp));
     document.querySelectorAll(".rail-card .button").forEach(button => {
@@ -337,6 +345,25 @@ function bindView(view) {
   if (view === "cash-in") bindCashIn();
   if (view === "cash-out") bindCashOut();
   if (view === "ledger") bindLedger();
+}
+
+async function loadSecurityStatus() {
+  const text = document.getElementById("securityStripText");
+  if (!text) return;
+  if (!state.user?.twoFactorEnabled) {
+    text.textContent = "No authenticator app set up";
+    return;
+  }
+  try {
+    const response = await fetch("/api/me/recovery-codes");
+    const data = response.ok ? await response.json() : null;
+    const remaining = data && typeof data.recoveryCodesRemaining === "number" ? data.recoveryCodesRemaining : null;
+    text.textContent = remaining === null
+      ? "Authenticator on"
+      : `Authenticator on · ${remaining} code${remaining === 1 ? "" : "s"} left`;
+  } catch {
+    text.textContent = "Authenticator on";
+  }
 }
 
 async function loadAccountDashboard() {
