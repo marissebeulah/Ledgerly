@@ -1,0 +1,394 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"><meta content="mobile_tab" name="shell-type"><style>@layer base{html,body{width:100vw;margin:0;padding:0;}body{overscroll-behavior:none;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "surface-container-highest": "#d3e4fe", "on-error-container": "#93000a", "on-error": "#ffffff", "on-secondary-container": "#006f66", "inverse-on-surface": "#eaf1ff", "surface-container-lowest": "#ffffff", "inverse-surface": "#213145", "outline-variant": "#c6c6cd", "background": "#f8f9ff", "surface-container-low": "#eff4ff", "on-primary-fixed-variant": "#3f465c", "error": "#ba1a1a", "tertiary-container": "#2f1500", "error-container": "#ffdad6", "surface-dim": "#cbdbf5", "primary-fixed-dim": "#bec6e0", "tertiary": "#000000", "surface-container": "#e5eeff", "on-tertiary": "#ffffff", "surface": "#f8f9ff", "secondary-fixed": "#89f5e7", "primary-container": "#131b2e", "secondary": "#006a61", "inverse-primary": "#bec6e0", "tertiary-fixed": "#ffdcc3", "primary": "#000000", "on-secondary-fixed-variant": "#005049", "surface-tint": "#565e74", "on-tertiary-container": "#c76c00", "on-surface-variant": "#45464d", "primary-fixed": "#dae2fd", "on-primary-fixed": "#131b2e", "on-tertiary-fixed": "#2f1500", "tertiary-fixed-dim": "#ffb77d", "on-secondary": "#ffffff", "on-secondary-fixed": "#00201d", "outline": "#76777d", "secondary-fixed-dim": "#6bd8cb", "secondary-container": "#86f2e4", "surface-variant": "#d3e4fe", "on-primary": "#ffffff", "on-surface": "#0b1c30", "surface-container-high": "#dce9ff", "on-tertiary-fixed-variant": "#6e3900", "surface-bright": "#f8f9ff", "on-background": "#0b1c30", "on-primary-container": "#7c839b" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "space-lg": "1.5rem", "margin": "1.5rem", "gutter": "1.5rem", "space-xl": "2rem", "space-sm": "0.5rem", "space-xs": "0.25rem", "space-md": "1rem" }, "fontFamily": { "label-md": ["Inter"], "headline-md": ["Plus Jakarta Sans"], "body-sm": ["Inter"], "headline-sm": ["Plus Jakarta Sans"], "headline-lg": ["Plus Jakarta Sans"], "display-lg-mobile": ["Plus Jakarta Sans"], "display-lg": ["Plus Jakarta Sans"], "label-sm": ["Inter"], "body-lg": ["Inter"], "body-md": ["Inter"], "label-lg": ["Inter"] }, "fontSize": { "label-md": ["12px", {"lineHeight": "16px", "letterSpacing": "0.01em", "fontWeight": "500"}], "headline-md": ["22px", {"lineHeight": "28px", "letterSpacing": "-0.015em", "fontWeight": "600"}], "body-sm": ["12px", {"lineHeight": "16px", "fontWeight": "400"}], "headline-sm": ["18px", {"lineHeight": "24px", "letterSpacing": "-0.01em", "fontWeight": "600"}], "headline-lg": ["28px", {"lineHeight": "36px", "letterSpacing": "-0.02em", "fontWeight": "600"}], "display-lg-mobile": ["32px", {"lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700"}], "display-lg": ["40px", {"lineHeight": "48px", "letterSpacing": "-0.025em", "fontWeight": "700"}], "label-sm": ["11px", {"lineHeight": "16px", "letterSpacing": "0.04em", "fontWeight": "600"}], "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}], "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}], "label-lg": ["14px", {"lineHeight": "20px", "fontWeight": "500"}] } } } };</script></head><body class="bg-surface font-body-md text-body-md text-on-surface flex flex-col min-h-screen"><header class="fixed top-0 w-full z-50 bg-surface-container-lowest/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] pt-safe"><div class="h-16 px-space-md flex items-center justify-between"><div class="flex items-center gap-space-sm"><div class="flex items-center gap-space-xs"><div class="w-7 h-7 rounded-lg bg-primary-container flex items-center justify-center text-on-primary font-headline-sm text-headline-sm font-bold">L</div><span class="font-headline-sm text-headline-sm font-semibold tracking-tight text-on-surface">Ledgerly</span></div><div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-secondary-container/30 text-on-secondary-container"><span class="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span><span class="font-label-sm text-label-sm font-semibold uppercase tracking-wider">Drawer Open</span></div></div><div class="flex items-center gap-space-xs"><button aria-label="Notifications" class="w-11 h-11 flex items-center justify-center text-on-surface-variant hover:text-on-surface rounded-full transition-colors relative"><span class="material-symbols-outlined text-[22px]">notifications</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-error ring-2 ring-surface-container-lowest"></span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex-1 flex flex-col relative w-full pt-16 pb-24 bg-surface"><div class="flex flex-col w-full pb-8">
+<!-- Top Operational Banner & Float Status -->
+<div class="px-space-md pt-2 pb-space-sm">
+<div class="flex items-center justify-between gap-2 mb-2">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm uppercase tracking-wider font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+        Independent Portal • No POS Required
+      </span>
+<span class="flex items-center gap-1 font-label-sm text-label-sm text-secondary font-medium">
+<span class="material-symbols-outlined text-[15px]">sensors</span> Online
+      </span>
+</div>
+<!-- Dual Float Liquidity Pills -->
+<div class="grid grid-cols-2 gap-2">
+<div class="bg-surface-container-lowest rounded-xl p-2.5 shadow-sm flex flex-col">
+<div class="flex items-center justify-between text-on-surface-variant mb-0.5">
+<span class="font-label-sm text-label-sm">E-Wallet Float</span>
+<span class="material-symbols-outlined text-[16px] text-secondary">account_balance_wallet</span>
+</div>
+<span class="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface">₱42,850.00</span>
+<span class="font-label-sm text-label-sm text-secondary font-medium mt-0.5">6 Active Rails</span>
+</div>
+<div class="bg-surface-container-lowest rounded-xl p-2.5 shadow-sm flex flex-col">
+<div class="flex items-center justify-between text-on-surface-variant mb-0.5">
+<span class="font-label-sm text-label-sm">Cash-on-Hand</span>
+<span class="material-symbols-outlined text-[16px] text-on-surface-variant">payments</span>
+</div>
+<span class="font-headline-sm text-headline-sm font-bold tracking-tight text-on-surface">₱18,400.00</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant mt-0.5">Physical Till</span>
+</div>
+</div>
+</div>
+<!-- STEP 1: Select Customer E-Wallet Rail -->
+<section class="mt-2 px-space-md flex flex-col gap-2.5">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary font-label-sm text-label-sm flex items-center justify-center font-bold">1</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface font-semibold">Select Customer E-Wallet Rail</h2>
+</div>
+<span class="font-label-sm text-label-sm px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-secondary-container font-medium">8 Rails Active</span>
+</div>
+<!-- Category Filter Pills -->
+<div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5" id="rail-filters">
+<button class="px-3 py-1 rounded-full bg-primary text-on-primary font-label-md text-label-md whitespace-nowrap shadow-sm">All Rails</button>
+<button class="px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-label-md text-label-md whitespace-nowrap hover:bg-surface-container">E-Wallets</button>
+<button class="px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-label-md text-label-md whitespace-nowrap hover:bg-surface-container">QR Ph</button>
+<button class="px-3 py-1 rounded-full bg-surface-container-low text-on-surface-variant font-label-md text-label-md whitespace-nowrap hover:bg-surface-container">Banks</button>
+</div>
+<!-- 2x2 Rail Selection Grid (with 6 items) -->
+<div class="grid grid-cols-2 gap-2" id="rail-grid">
+<!-- GCash (Selected) -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-md flex flex-col justify-between transition-all cursor-pointer bg-gradient-to-br from-surface-container-lowest via-surface-container-lowest to-surface-container-low" data-float="18500" data-rail="GCash">
+<div class="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-secondary flex items-center justify-center text-on-secondary shadow-sm">
+<span class="material-symbols-outlined text-[14px]">check</span>
+</div>
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">G</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">GCash</div>
+<div class="font-label-sm text-label-sm text-secondary font-medium">Instant • QR Ph</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱18,500</span>
+</div>
+</div>
+<!-- Maya -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-sm hover:shadow-md flex flex-col justify-between transition-all cursor-pointer opacity-90" data-float="12200" data-rail="Maya">
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">M</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">Maya</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant">Instant</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱12,200</span>
+</div>
+</div>
+<!-- GrabPay -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-sm hover:shadow-md flex flex-col justify-between transition-all cursor-pointer opacity-90" data-float="4500" data-rail="GrabPay">
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">GP</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">GrabPay</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant">Instant</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱4,500</span>
+</div>
+</div>
+<!-- ShopeePay -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-sm hover:shadow-md flex flex-col justify-between transition-all cursor-pointer opacity-90" data-float="3150" data-rail="ShopeePay">
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">SP</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">ShopeePay</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant">Instant</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱3,150</span>
+</div>
+</div>
+<!-- Coins.ph -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-sm hover:shadow-md flex flex-col justify-between transition-all cursor-pointer opacity-80" data-float="2800" data-rail="Coins.ph">
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">C</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">Coins.ph</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant">Wallet &amp; Crypto</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱2,800</span>
+</div>
+</div>
+<!-- BPI Direct -->
+<div class="relative bg-surface-container-lowest rounded-xl p-3 shadow-sm hover:shadow-md flex flex-col justify-between transition-all cursor-pointer opacity-80" data-float="1700" data-rail="BPI">
+<div class="flex items-center gap-2 mb-2">
+<div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center font-bold text-on-surface font-headline-sm">BPI</div>
+<div>
+<div class="font-label-lg text-label-lg font-bold text-on-surface leading-tight">BPI Direct</div>
+<div class="font-label-sm text-label-sm text-on-surface-variant">InstaPay Rail</div>
+</div>
+</div>
+<div class="pt-2 bg-surface-container-low/60 rounded-lg px-2 py-1 flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Till Float</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱1,700</span>
+</div>
+</div>
+</div>
+</section>
+<!-- STEP 2: Customer Details & Amount -->
+<section class="mt-5 px-space-md flex flex-col gap-3">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary font-label-sm text-label-sm flex items-center justify-center font-bold">2</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface font-semibold">Customer Details &amp; Amount</h2>
+</div>
+<span class="font-label-sm text-label-sm text-on-surface-variant font-medium">Min ₱100 • Max ₱50,000</span>
+</div>
+<!-- Mobile Number Input Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3 shadow-sm flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">Recipient Mobile Number</label>
+<div class="flex items-center gap-2 bg-surface-container-low rounded-lg px-3 py-2.5">
+<span class="material-symbols-outlined text-[20px] text-on-surface-variant">phone_iphone</span>
+<span class="font-label-lg text-label-lg font-semibold text-on-surface-variant">+63</span>
+<input class="w-full bg-transparent font-headline-sm text-headline-sm text-on-surface font-bold focus:outline-none tracking-wide" placeholder="9XX XXX XXXX" type="tel" value="0917 842 1930">
+<button aria-label="Scan QR Ph Code" class="w-7 h-7 rounded-full bg-surface-container flex items-center justify-center text-on-surface-variant">
+<span class="material-symbols-outlined text-[16px]">qr_code_scanner</span>
+</button>
+</div>
+</div>
+<!-- Amount Entry & Quick Selector Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
+<div class="flex flex-col gap-2"><div class="flex items-center justify-between"><label class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider font-semibold">Cash-In Amount</label><span class="inline-flex items-center gap-1 font-label-sm text-label-sm px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-secondary-container font-semibold"><span class="material-symbols-outlined text-[13px]">price_check</span> Tiered Fee: ₱10.00 (Above ₱500 rate)</span></div><div class="flex items-center justify-between gap-1 bg-surface-container-low rounded-lg p-1.5"><div class="flex items-center gap-1 overflow-x-auto no-scrollbar"><button class="px-2.5 py-1 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-semibold whitespace-nowrap shadow-sm">Auto Tier (Default)</button><button class="px-2.5 py-1 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-sm text-label-sm whitespace-nowrap hover:bg-surface-container">₱5 (≤₱500)</button><button class="px-2.5 py-1 rounded-full bg-surface-container-lowest text-on-surface-variant font-label-sm text-label-sm whitespace-nowrap hover:bg-surface-container">₱10 (&gt;₱500)</button></div><button class="px-2 py-1 rounded-full bg-surface-container text-on-surface font-label-sm text-label-sm font-medium flex items-center gap-0.5 hover:bg-surface-container-high whitespace-nowrap"><span class="material-symbols-outlined text-[13px]">edit</span> Custom</button></div></div>
+<!-- Large Tabular Amount Display -->
+<div class="flex items-baseline justify-center gap-1.5 py-1">
+<span class="font-headline-md text-headline-md font-semibold text-on-surface-variant">PHP</span>
+<span class="font-display-lg-mobile text-display-lg-mobile font-bold tracking-tight text-on-surface">₱ 5,000</span>
+<span class="font-headline-sm text-headline-sm text-on-surface-variant font-medium">.00</span>
+</div>
+<!-- Quick Chips -->
+<div class="grid grid-cols-4 gap-1.5" id="amount-chips">
+<button class="py-2 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md font-medium text-center transition-colors hover:bg-surface-container">₱500</button>
+<button class="py-2 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md font-medium text-center transition-colors hover:bg-surface-container">₱1,000</button>
+<button class="py-2 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-bold text-center shadow-sm">₱5,000</button>
+<button class="py-2 rounded-lg bg-surface-container-low text-on-surface font-label-md text-label-md font-medium text-center transition-colors hover:bg-surface-container">₱10,000</button>
+</div>
+</div>
+</section><section class="mt-5 px-space-md flex flex-col gap-2.5" id="cash-tendered-section">
+  <div class="flex items-center justify-between cursor-pointer select-none" id="bill-counter-header" onclick="const body = document.getElementById('bill-counter-body'); const chevron = document.getElementById('bill-counter-chevron'); const preview = document.getElementById('bill-counter-preview'); const isHidden = body.classList.contains('hidden'); if (isHidden) { body.classList.remove('hidden'); chevron.style.transform = 'rotate(0deg)'; preview.classList.add('hidden'); } else { body.classList.add('hidden'); chevron.style.transform = 'rotate(180deg)'; preview.classList.remove('hidden'); }">
+    <div class="flex items-center gap-1.5">
+      <span class="material-symbols-outlined text-[18px] text-secondary">payments</span>
+      <h3 class="font-headline-sm text-headline-sm text-on-surface font-semibold">Cash Tendered &amp; Bill Counter</h3>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <div class="hidden items-center gap-1 font-label-sm text-label-sm text-secondary font-semibold bg-secondary-container/30 px-2 py-0.5 rounded-full" id="bill-counter-preview">
+        <span>₱5,100</span>
+        <span class="text-on-surface-variant font-normal">➔ Change:</span>
+        <span class="font-bold">₱90</span>
+      </div>
+      <div class="flex items-center gap-1 bg-surface-container-low px-2 py-0.5 rounded-full">
+        <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+        <span class="font-label-sm text-label-sm text-secondary font-semibold uppercase tracking-wider">Active Tally</span>
+      </div>
+      <button aria-label="Toggle Cash Tendered Section" class="w-7 h-7 rounded-full bg-surface-container flex items-center justify-center text-on-surface-variant hover:text-on-surface transition-transform" id="bill-counter-toggle-btn" type="button">
+        <span class="material-symbols-outlined text-[18px] transition-transform duration-200" id="bill-counter-chevron" style="transform: rotate(0deg);">expand_more</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm flex flex-col gap-3.5 transition-all" id="bill-counter-body">
+    <!-- Quick Tender Preset Chips & Header Tools -->
+    <div class="flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">Quick Tender Presets</span>
+        <button class="font-label-sm text-label-sm text-on-surface-variant hover:text-error flex items-center gap-0.5 transition-colors">
+          <span class="material-symbols-outlined text-[13px]">restart_alt</span> Reset
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+        <button class="px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface hover:bg-surface-container font-label-sm text-label-sm whitespace-nowrap transition-colors">Exact ₱5,010</button>
+        <button class="px-2.5 py-1 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-semibold whitespace-nowrap shadow-sm">₱5,100 (5×1k + 1×100)</button>
+        <button class="px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface hover:bg-surface-container font-label-sm text-label-sm whitespace-nowrap transition-colors">₱5,500</button>
+        <button class="px-2.5 py-1 rounded-full bg-surface-container-low text-on-surface hover:bg-surface-container font-label-sm text-label-sm whitespace-nowrap transition-colors">₱6,000</button>
+      </div>
+    </div>
+
+    <!-- Philippine Banknote Denomination Grid -->
+    <div class="flex flex-col gap-2">
+      <span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold">Count Physical Bills</span>
+      <div class="flex flex-col gap-1.5">
+        <!-- ₱1,000 Bill Row (Active: 5x) -->
+        <div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low/70">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-6 rounded bg-surface-container-high flex items-center justify-center font-label-sm text-label-sm font-bold text-on-surface border border-outline-variant/30">₱1k</span>
+            <div>
+              <div class="font-label-md text-label-md font-bold text-on-surface leading-tight">₱1,000 Bill</div>
+              <div class="font-label-sm text-label-sm text-secondary font-medium">Subtotal: ₱5,000.00</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">-</button>
+            <span class="w-6 text-center font-headline-sm text-headline-sm font-bold text-on-surface">5</span>
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">+</button>
+          </div>
+        </div>
+
+        <!-- ₱500 Bill Row (0x) -->
+        <div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low/40 opacity-75">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-6 rounded bg-surface-container-high flex items-center justify-center font-label-sm text-label-sm font-bold text-on-surface border border-outline-variant/30">₱500</span>
+            <div>
+              <div class="font-label-md text-label-md font-bold text-on-surface leading-tight">₱500 Bill</div>
+              <div class="font-label-sm text-label-sm text-on-surface-variant">Subtotal: ₱0.00</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface-variant flex items-center justify-center font-bold text-[15px] shadow-sm opacity-50 cursor-not-allowed">-</button>
+            <span class="w-6 text-center font-headline-sm text-headline-sm font-semibold text-on-surface-variant">0</span>
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">+</button>
+          </div>
+        </div>
+
+        <!-- ₱100 Bill Row (Active: 1x) -->
+        <div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low/70">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-6 rounded bg-surface-container-high flex items-center justify-center font-label-sm text-label-sm font-bold text-on-surface border border-outline-variant/30">₱100</span>
+            <div>
+              <div class="font-label-md text-label-md font-bold text-on-surface leading-tight">₱100 Bill</div>
+              <div class="font-label-sm text-label-sm text-secondary font-medium">Subtotal: ₱100.00</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">-</button>
+            <span class="w-6 text-center font-headline-sm text-headline-sm font-bold text-on-surface">1</span>
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">+</button>
+          </div>
+        </div>
+
+        <!-- ₱50 Bill Row (0x) -->
+        <div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low/40 opacity-75">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-6 rounded bg-surface-container-high flex items-center justify-center font-label-sm text-label-sm font-bold text-on-surface border border-outline-variant/30">₱50</span>
+            <div>
+              <div class="font-label-md text-label-md font-bold text-on-surface leading-tight">₱50 Bill</div>
+              <div class="font-label-sm text-label-sm text-on-surface-variant">Subtotal: ₱0.00</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface-variant flex items-center justify-center font-bold text-[15px] shadow-sm opacity-50 cursor-not-allowed">-</button>
+            <span class="w-6 text-center font-headline-sm text-headline-sm font-semibold text-on-surface-variant">0</span>
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">+</button>
+          </div>
+        </div>
+
+        <!-- ₱20 / Coins Row (0x) -->
+        <div class="flex items-center justify-between p-2 rounded-lg bg-surface-container-low/40 opacity-75">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-6 rounded bg-surface-container-high flex items-center justify-center font-label-sm text-label-sm font-bold text-on-surface border border-outline-variant/30">₱20</span>
+            <div>
+              <div class="font-label-md text-label-md font-bold text-on-surface leading-tight">₱20 Bill / Coins</div>
+              <div class="font-label-sm text-label-sm text-on-surface-variant">Subtotal: ₱0.00</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface-variant flex items-center justify-center font-bold text-[15px] shadow-sm opacity-50 cursor-not-allowed">-</button>
+            <span class="w-6 text-center font-headline-sm text-headline-sm font-semibold text-on-surface-variant">0</span>
+            <button class="w-7 h-7 rounded-lg bg-surface-container-lowest text-on-surface flex items-center justify-center font-bold text-[15px] shadow-sm hover:bg-surface-container-high transition-colors">+</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Real-Time Change Calculation Box -->
+    <div class="rounded-xl bg-surface-container-low p-3 flex flex-col gap-2.5">
+      <div class="flex items-center justify-between font-body-sm text-body-sm">
+        <span class="text-on-surface-variant">Cash Received from Customer</span>
+        <span class="font-label-md text-label-md font-bold text-on-surface">₱5,100.00</span>
+      </div>
+      <div class="flex items-center justify-between font-body-sm text-body-sm">
+        <span class="text-on-surface-variant">Total Cash Due (Load + Fee)</span>
+        <span class="font-label-md text-label-md font-semibold text-on-surface-variant">- ₱5,010.00</span>
+      </div>
+      <div class="pt-2 border-t border-surface-container-high flex items-center justify-between">
+        <div>
+          <span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary font-bold block">Change Due to Customer</span>
+          <span class="font-label-sm text-label-sm text-on-surface-variant">Suggested: 1× ₱50, 2× ₱20</span>
+        </div>
+        <div class="text-right">
+          <span class="font-headline-md text-headline-md font-bold text-secondary tracking-tight">₱90.00</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- Live Settlement & Drawer Impact Section -->
+<section class="mt-5 px-space-md flex flex-col gap-2.5">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[18px] text-secondary">sync_alt</span>
+<h3 class="font-headline-sm text-headline-sm text-on-surface font-semibold">Live Settlement &amp; Till Impact</h3>
+</div>
+<!-- Detailed Ledger Calculation Card -->
+<div class="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm flex flex-col gap-3">
+<div class="flex flex-col gap-2">
+<div class="flex items-center justify-between font-body-sm text-body-sm">
+<span class="text-on-surface-variant">Selected Network Rail</span>
+<span class="font-label-md text-label-md font-bold text-on-surface flex items-center gap-1">
+<span class="w-2 h-2 rounded-full bg-secondary"></span> GCash Express
+          </span>
+</div>
+<div class="flex items-center justify-between font-body-sm text-body-sm">
+<span class="text-on-surface-variant">Principal Load to Transfer</span>
+<span class="font-label-md text-label-md font-semibold text-on-surface">₱5,000.00</span>
+</div>
+<div class="flex items-center justify-between font-body-sm text-body-sm"><span class="text-on-surface-variant">Tiered Merchant Fee (&gt;₱500)</span><span class="font-label-md text-label-md font-semibold text-secondary">+ ₱10.00</span></div>
+</div>
+<!-- High-Trust Total Amount Highlight Bar -->
+<div class="bg-surface-container-low rounded-xl p-3 flex items-center justify-between">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-semibold block">Total Cash to Collect</span>
+<span class="font-body-sm text-body-sm text-secondary font-medium">Verify bill authenticity</span>
+</div>
+<div class="text-right">
+<span class="font-headline-md text-headline-md font-bold text-on-surface tracking-tight">₱5,010.00</span>
+</div>
+</div>
+<!-- Post-Transaction Drawer Float Simulation -->
+<div class="bg-surface-container-high/40 rounded-xl p-2.5 flex flex-col gap-2">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-on-surface-variant font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">query_stats</span>
+          Post-Transaction Balance Preview
+        </span>
+<div class="grid grid-cols-2 gap-2 text-left">
+<div class="bg-surface-container-lowest/80 rounded-lg p-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant block">GCash Float</span>
+<div class="flex items-baseline gap-1 mt-0.5">
+<span class="font-label-sm text-label-sm line-through text-on-surface-variant">18.5k</span>
+<span class="font-label-md text-label-md font-bold text-error">➔ ₱13,500.00</span>
+</div>
+</div>
+<div class="bg-surface-container-lowest/80 rounded-lg p-2">
+<span class="font-label-sm text-label-sm text-on-surface-variant block">Physical Drawer Till</span>
+<div class="flex items-baseline gap-1 mt-0.5">
+<span class="font-label-sm text-label-sm line-through text-on-surface-variant">18.4k</span>
+<span class="font-label-md text-label-md font-bold text-secondary">➔ ₱23,410.00</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Sticky Confirmation Action Bar -->
+<div class="mt-5 px-space-md flex flex-col gap-2">
+<button class="w-full h-13 py-3 px-4 rounded-xl bg-primary text-on-primary font-headline-sm text-headline-sm font-semibold flex items-center justify-center gap-2 shadow-lg active:scale-[0.99] transition-transform">
+<span>Confirm &amp; Send E-Wallet Load</span>
+<span class="material-symbols-outlined text-[20px]">arrow_forward</span>
+</button>
+<p class="text-center font-label-sm text-label-sm text-on-surface-variant">
+      Instant BSP InstaPay settlement • SMS receipt dispatched to customer
+    </p>
+</div>
+</div></main><nav class="fixed bottom-0 w-full z-50 pb-safe bg-surface-container-lowest/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]" data-active-classes="text-primary font-semibold"><div class="flex justify-around items-center h-16 px-space-xs"><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-space-xs gap-0.5 text-on-surface-variant transition-colors" data-path="dashboard" href="#"><span class="material-symbols-outlined text-[22px]">dashboard</span><span class="font-label-sm text-label-sm">Dashboard</span></a><a aria-current="page" class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-space-xs gap-0.5 transition-colors text-primary font-semibold" data-path="cash-in" href="#"><span class="material-symbols-outlined text-[22px]">move_to_inbox</span><span class="font-label-sm text-label-sm">Cash In</span></a><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-space-xs gap-0.5 text-on-surface-variant transition-colors" data-path="cash-out" href="#"><span class="material-symbols-outlined text-[22px]">outbox</span><span class="font-label-sm text-label-sm">Cash Out</span></a><a class="flex flex-col items-center justify-center min-w-[44px] min-h-[44px] px-space-xs gap-0.5 text-on-surface-variant transition-colors" data-path="transactions-ledger" href="#"><span class="material-symbols-outlined text-[22px]">receipt_long</span><span class="font-label-sm text-label-sm">Ledger</span></a></div></nav>
+
+</body></html>

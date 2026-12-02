@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_stack" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: 'class', theme: { extend: { colors: { 'surface-dim': '#cbdbf5', 'secondary-fixed-dim': '#6bd8cb', 'error': '#ba1a1a', 'surface-container-highest': '#d3e4fe', 'on-primary-fixed': '#131b2e', 'error-container': '#ffdad6', 'surface-variant': '#d3e4fe', 'outline': '#76777d', 'on-tertiary-container': '#c76c00', 'secondary': '#006a61', 'tertiary-fixed': '#ffdcc3', 'on-background': '#0b1c30', 'surface-container-low': '#eff4ff', 'surface': '#f8f9ff', 'inverse-primary': '#bec6e0', 'on-primary-fixed-variant': '#3f465c', 'primary': '#000000', 'inverse-surface': '#213145', 'on-primary': '#ffffff', 'secondary-fixed': '#89f5e7', 'tertiary-fixed-dim': '#ffb77d', 'on-tertiary': '#ffffff', 'primary-fixed-dim': '#bec6e0', 'on-secondary-fixed-variant': '#005049', 'surface-container-lowest': '#ffffff', 'outline-variant': '#c6c6cd', 'background': '#f8f9ff', 'surface-bright': '#f8f9ff', 'on-error-container': '#93000a', 'surface-container-high': '#dce9ff', 'surface-tint': '#565e74', 'on-surface-variant': '#45464d', 'primary-container': '#131b2e', 'tertiary-container': '#2f1500', 'on-secondary-container': '#006f66', 'on-secondary-fixed': '#00201d', 'on-primary-container': '#7c839b', 'inverse-on-surface': '#eaf1ff', 'on-error': '#ffffff', 'on-tertiary-fixed-variant': '#6e3900', 'secondary-container': '#86f2e4', 'tertiary': '#000000', 'on-secondary': '#ffffff', 'surface-container': '#e5eeff', 'on-tertiary-fixed': '#2f1500', 'on-surface': '#0b1c30', 'primary-fixed': '#dae2fd' }, borderRadius: { 'DEFAULT': '0.25rem', 'lg': '0.5rem', 'xl': '0.75rem', 'full': '9999px' }, spacing: { 'space-lg': '1.5rem', 'gutter': '1.5rem', 'space-sm': '0.5rem', 'margin': '1.5rem', 'space-md': '1rem', 'space-xl': '2rem', 'space-xs': '0.25rem' }, fontFamily: { 'body-md': ['Inter'], 'headline-md': ['Plus Jakarta Sans'], 'headline-sm': ['Plus Jakarta Sans'], 'label-lg': ['Inter'], 'body-sm': ['Inter'], 'display-lg': ['Plus Jakarta Sans'], 'body-lg': ['Inter'], 'label-sm': ['Inter'], 'label-md': ['Inter'], 'headline-lg': ['Plus Jakarta Sans'], 'display-lg-mobile': ['Plus Jakarta Sans'] }, fontSize: { 'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }], 'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }], 'headline-sm': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }], 'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }], 'body-sm': ['12px', { lineHeight: '16px', fontWeight: '400' }], 'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.025em', fontWeight: '700' }], 'body-lg': ['16px', { lineHeight: '24px', fontWeight: '400' }], 'label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.04em', fontWeight: '600' }], 'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }], 'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }], 'display-lg-mobile': ['32px', { lineHeight: '40px', letterSpacing: '-0.02em', fontWeight: '700' }] } } } }</script><style>@layer base { html, body { width: 100%; margin: 0; padding: 0; } body { overscroll-behavior-y: none; } .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); } .pt-safe { padding-top: env(safe-area-inset-top, 0px); } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style></head><body class="bg-surface text-on-surface antialiased min-h-screen flex flex-col"><header class="fixed top-0 w-full z-50 pt-safe bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 px-gutter flex items-center justify-between"><div class="flex items-center gap-space-sm"><button class="w-11 h-11 flex items-center justify-center rounded-lg text-on-surface hover:bg-surface-container transition-colors" onclick="history.back()"><span class="material-symbols-outlined text-[20px]">arrow_back</span></button><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface">Active Qr Payment</span><span class="font-label-sm text-label-sm text-on-surface-variant">Secured Customer Terminal</span></div></div><div class="flex items-center gap-space-sm"><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex-1 flex flex-col relative w-full pt-16 pb-safe bg-surface px-gutter"><div class="flex flex-col w-full space-y-space-md pb-12">
+<!-- 1. Header & Terminal Info Bar -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col space-y-space-sm">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<span class="relative flex h-2.5 w-2.5">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-secondary"></span>
+</span>
+<span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Ready for Transaction</span>
+</div>
+<div class="flex items-center gap-1.5 bg-surface-container px-2 py-0.5 rounded-full">
+<span class="material-symbols-outlined text-on-surface-variant text-[14px]">verified</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">BSP Remittance Sub-Agent #8841-PH</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1 border-none">
+<div class="flex flex-col">
+<span class="font-headline-sm text-headline-sm text-on-surface">Till #01 • Pasig City Branch</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Merchant ID: LGD-PH-7729-T01</span>
+</div>
+<div class="flex items-center gap-2">
+<img class="w-8 h-8 rounded-full object-cover" data-alt="Corporate badge portrait of cashier Maria Santos smiling professionally in uniform against an institutional clean backdrop" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDdr2XOgYwi05sth9Gj3e4RtWsCSF9KO6nDEOfejLAPo0zMwZ35wxRpxx6JXGm9Q1nwddxH9CKnTNOIo4ggGaWxMrTQLjJf8NH1ww_I3PO_IUsRKB0zT6SPauHK2S_V1gbu1EMIlwBWwPFcxfIcTgr3Gt0Ub2c6rb13EGQFxtnE3eYRQpw4QyRpU4ykahuimZHbVJ3ncIycB4ynlAmaNiGR-kXp6Ixv3_LRD98Kecc"/>
+<div class="flex flex-col text-right">
+<span class="font-label-sm text-label-sm text-on-surface">Maria Santos</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Teller #04</span>
+</div>
+</div>
+</div>
+</div>
+<!-- 2. Active Transaction Summary Card (Hero Focus) -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col space-y-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs bg-secondary/10 px-2.5 py-1 rounded-full text-secondary">
+<span class="material-symbols-outlined text-[16px]">account_balance_wallet</span>
+<span class="font-label-sm text-label-sm">Cash-In Deposit • Direct Credit</span>
+</div>
+<div class="flex items-center gap-1.5 bg-surface-container-highest text-on-primary-fixed px-2 py-0.5 rounded-full">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span>
+<span class="font-label-sm text-label-sm">Awaiting Handover / Scan</span>
+</div>
+</div>
+<!-- Amount Banner -->
+<div class="bg-surface-container-low rounded-xl p-space-md flex flex-col items-center justify-center text-center">
+<span class="font-label-md text-label-md text-on-surface-variant">Total Amount Due Across Counter</span>
+<div class="flex items-baseline justify-center gap-1 my-1">
+<span class="font-headline-md text-headline-md text-on-surface font-semibold">₱</span>
+<span class="font-display-lg-mobile text-display-lg-mobile text-on-surface font-bold tracking-tight">5,010.00</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Exact change or dynamic QR Ph payment accepted</span>
+</div>
+<!-- Ledger Transparent Breakdown -->
+<div class="flex flex-col space-y-space-xs bg-surface-container/60 rounded-xl p-space-md">
+<div class="flex items-center justify-between">
+<span class="font-body-md text-body-md text-on-surface-variant">Principal Cash Deposit</span>
+<span class="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">₱5,000.00</span>
+</div>
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1">
+<span class="font-body-md text-body-md text-on-surface-variant">Service Convenience Fee</span>
+<span class="bg-surface-container-highest text-on-surface-variant text-[10px] px-1.5 py-0.2 rounded font-medium">Tier II</span>
+</div>
+<span class="font-label-lg text-label-lg text-on-surface font-semibold tabular-nums">₱10.00</span>
+</div>
+<div class="h-px bg-surface-container-highest my-1"></div>
+<div class="flex items-center justify-between">
+<div class="flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface font-semibold">Receiving E-Wallet</span>
+<span class="font-body-sm text-body-sm text-secondary font-medium">GCash (0917-***-4829)</span>
+</div>
+<div class="text-right">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Net Credited</span>
+<span class="font-headline-sm text-headline-sm text-secondary font-bold block tabular-nums">₱5,000.00</span>
+</div>
+</div>
+</div>
+</div>
+<!-- 3. Dynamic BSP QR Ph Code Box -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col items-center text-center space-y-space-md">
+<div class="flex items-center justify-between w-full">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-secondary text-[20px]">qr_code_scanner</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Dynamic QR Ph</span>
+</div>
+<div class="flex items-center gap-1.5 bg-error-container text-on-error-container px-2.5 py-1 rounded-full">
+<span class="material-symbols-outlined text-[14px]">timer</span>
+<span class="font-label-sm text-label-sm font-semibold tabular-nums" id="qr-timer">Expires in 04:48</span>
+</div>
+</div>
+<!-- Scannable High Contrast QR Render with Standard QR Ph Embellishment -->
+<div class="relative bg-surface-container-lowest p-3 rounded-2xl shadow-sm flex items-center justify-center">
+<!-- QR Matrix Visual -->
+<svg class="w-56 h-56" fill="none" viewbox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+<!-- Quiet Zone & Base -->
+<rect fill="#ffffff" height="240" rx="12" width="240"></rect>
+<!-- Top Left Corner Finder -->
+<rect fill="#0b1c30" height="60" rx="8" width="60" x="20" y="20"></rect>
+<rect fill="#ffffff" height="44" rx="4" width="44" x="28" y="28"></rect>
+<rect fill="#0b1c30" height="28" rx="2" width="28" x="36" y="36"></rect>
+<!-- Top Right Corner Finder -->
+<rect fill="#0b1c30" height="60" rx="8" width="60" x="160" y="20"></rect>
+<rect fill="#ffffff" height="44" rx="4" width="44" x="168" y="28"></rect>
+<rect fill="#0b1c30" height="28" rx="2" width="28" x="176" y="36"></rect>
+<!-- Bottom Left Corner Finder -->
+<rect fill="#0b1c30" height="60" rx="8" width="60" x="20" y="160"></rect>
+<rect fill="#ffffff" height="44" rx="4" width="44" x="28" y="168"></rect>
+<rect fill="#0b1c30" height="28" rx="2" width="28" x="36" y="176"></rect>
+<!-- Sync Trackers & Stylized Data Matrix Blocks -->
+<path d="M90 24h10v10H90zm20 0h10v10h-10zm20 0h10v10h-10zm-40 20h10v10H90zm40 0h10v10h-10zm-40 20h10v10H90zm20 0h10v10h-10zm20 0h10v10h-10z" fill="#0b1c30"></path>
+<path d="M24 90h10v10H24zm0 20h10v10H24zm0 20h10v10H24zm20-40h10v10H44zm20 0h10v10H64zm20 0h10v10H84zm0 20h10v10H84zm0 20h10v10H84zm-40 20h10v10H44zm20 0h10v10H64z" fill="#0b1c30"></path>
+<path d="M104 90h32v12h-32zm42 0h10v10h-10zm20 0h10v10h-10zm30 0h10v10h-10zm-40 20h20v10h-20zm30 0h20v10h-20zm-50 20h12v12h-12zm22 0h20v12h-20zm30 0h12v12h-12z" fill="#0b1c30"></path>
+<path d="M90 150h10v10H90zm20 0h10v10h-10zm20 0h20v10h-20zm50 0h10v10h-10zm20 0h10v10h-10zm-80 20h10v10H90zm30 0h20v10h-20zm30 0h10v10h-10zm30 0h10v10h-10zm-90 20h20v10H90zm30 0h10v10h-10zm20 0h20v10h-20zm30 0h10v10h-10zm-70 20h10v10h-10zm20 0h30v10h-30zm40 0h20v10h-20z" fill="#0b1c30"></path>
+<path d="M150 170h12v12h-12zm20 20h12v12h-12zm-30 20h12v12h-12z" fill="#006a61"></path>
+<!-- Center National QR Ph Emblem Plate -->
+<rect fill="#ffffff" height="56" rx="10" width="56" x="92" y="92"></rect>
+<rect fill="#0b1c30" height="48" rx="8" width="48" x="96" y="96"></rect>
+<!-- QR Ph Iconic Multi-Color Red/Blue/Yellow Accent Geometric -->
+<path d="M104 104h14v14h-14z" fill="#ba1a1a"></path>
+<path d="M122 104h14v14h-14z" fill="#006a61"></path>
+<path d="M104 122h14v14h-14z" fill="#c76c00"></path>
+<path d="M122 122h14v14h-14z" fill="#ffffff"></path>
+<text fill="#ffffff" font-family="'Plus Jakarta Sans', sans-serif" font-size="10" font-weight="800" text-anchor="middle" x="120" y="117">QR</text>
+<text fill="#0b1c30" font-family="'Plus Jakarta Sans', sans-serif" font-size="8" font-weight="700" text-anchor="middle" x="120" y="131">Ph</text>
+</svg>
+<div class="absolute -bottom-2.5 bg-surface-container-highest px-3 py-0.5 rounded-full shadow-xs">
+<span class="font-label-sm text-label-sm text-on-surface font-semibold">Official BSP Rail</span>
+</div>
+</div>
+<!-- Guide text -->
+<div class="flex flex-col space-y-1 max-w-xs">
+<span class="font-body-md text-body-md text-on-surface font-medium">Scan using any certified mobile banking or e-wallet app</span>
+<span class="font-body-sm text-body-sm text-on-surface-variant">Amount and transaction reference are securely encoded automatically.</span>
+</div>
+<!-- Multi-Rail Supported Badges -->
+<div class="w-full flex items-center justify-center gap-1.5 flex-wrap pt-1">
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">GCash</span>
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">Maya</span>
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">ShopeePay</span>
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">GrabPay</span>
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">BPI • InstaPay</span>
+<span class="bg-surface-container px-2.5 py-1 rounded-full font-label-sm text-label-sm text-on-surface">UnionBank</span>
+</div>
+</div>
+<!-- 4. Real-time Teller & Safety Notice Card -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col space-y-space-sm">
+<div class="flex items-start gap-space-sm">
+<div class="w-8 h-8 rounded-full bg-secondary/15 flex items-center justify-center shrink-0 text-secondary mt-0.5">
+<span class="material-symbols-outlined text-[18px]">verified_user</span>
+</div>
+<div class="flex flex-col space-y-1">
+<span class="font-label-sm text-label-sm text-on-surface font-bold uppercase tracking-wider">Security Verification Check</span>
+<p class="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
+          Always confirm recipient on your screen reads: <strong class="text-on-surface font-semibold bg-surface-container-high px-1 py-0.5 rounded">LEDGERLY PASIG TILL 1</strong> before entering your PIN or authorizing payment.
+        </p>
+</div>
+</div>
+<!-- Live simulated status pulse -->
+<div class="flex items-center justify-between bg-surface-container-low px-space-md py-space-sm rounded-lg">
+<div class="flex items-center gap-2">
+<span class="relative flex h-2 w-2">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2 w-2 bg-secondary"></span>
+</span>
+<span class="font-label-sm text-label-sm text-on-surface-variant">Listening for gateway instant credit confirmation...</span>
+</div>
+<button class="font-label-sm text-label-sm text-secondary font-semibold hover:underline" onclick="simulatePaymentSuccess()">Demo Pay</button>
+</div>
+</div>
+<!-- 5. Standby & Idle Mode Switcher / Banner -->
+<div class="bg-surface-container rounded-xl p-space-md flex flex-col space-y-space-sm">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-on-surface-variant text-[18px]">info</span>
+<span class="font-label-sm text-label-sm text-on-surface font-semibold">Store Fee Schedule &amp; Transparency</span>
+</div>
+<span class="font-label-sm text-label-sm text-secondary font-medium">Billed Real-Time</span>
+</div>
+<div class="grid grid-cols-2 gap-space-sm">
+<div class="bg-surface-container-lowest p-2.5 rounded-lg flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Deposits ≤ ₱500</span>
+<span class="font-headline-sm text-headline-sm text-on-surface font-bold">₱5.00</span>
+<span class="font-body-sm text-body-sm text-secondary">+5 Loyalty Pts</span>
+</div>
+<div class="bg-surface-container-lowest p-2.5 rounded-lg flex flex-col">
+<span class="font-label-sm text-label-sm text-on-surface-variant">Deposits &gt; ₱500</span>
+<span class="font-headline-sm text-headline-sm text-on-surface font-bold">₱10.00</span>
+<span class="font-body-sm text-body-sm text-secondary">+15 Loyalty Pts</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-1">
+<span class="font-body-sm text-body-sm text-on-surface-variant">Need printed official receipt? Request with teller Maria.</span>
+<span class="material-symbols-outlined text-on-surface-variant text-[16px]">receipt_long</span>
+</div>
+</div>
+</div>
+<script>
+  // Countdown Timer Micro-Interaction
+  let timeLeft = 288; // 4 minutes 48 seconds
+  const timerElem = document.getElementById('qr-timer');
+
+  const updateCountdown = () => {
+    if (timeLeft <= 0) {
+      if (timerElem) timerElem.textContent = 'Expired • Refreshing...';
+      return;
+    }
+    const minutes = Math.floor(timeLeft / 60);
+    const seconds = timeLeft % 60;
+    const formatted = `Expires in ${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    if (timerElem) timerElem.textContent = formatted;
+    timeLeft--;
+  };
+
+  const timerInterval = setInterval(updateCountdown, 1000);
+
+  // Quick Demo Interactive Success Toast Simulator
+  window.simulatePaymentSuccess = function() {
+    const banner = document.createElement('div');
+    banner.className = 'fixed top-20 left-4 right-4 z-50 bg-secondary text-on-secondary px-4 py-3 rounded-xl shadow-lg flex items-center justify-between transition-all transform duration-300';
+    banner.innerHTML = `
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-[20px]">check_circle</span>
+        <div class="flex flex-col">
+          <span class="font-label-sm text-label-sm font-bold">Cash-In Verified & Credited</span>
+          <span class="font-body-sm text-body-sm">₱5,000.00 sent to GCash 0917-***-4829</span>
+        </div>
+      </div>
+      <button onclick="this.parentElement.remove()" class="text-on-secondary opacity-80 hover:opacity-100">
+        <span class="material-symbols-outlined text-[18px]">close</span>
+      </button>
+    `;
+    document.body.appendChild(banner);
+    setTimeout(() => {
+      if (banner && banner.parentElement) {
+        banner.remove();
+      }
+    }, 4500);
+  };
+</script></main><footer class="fixed bottom-0 w-full z-40 pb-safe bg-surface/80 backdrop-blur-xl pointer-events-none"><div class="h-12 px-gutter flex items-center justify-center gap-2"><span class="material-symbols-outlined text-secondary text-[16px]">lock</span><span class="font-label-sm text-label-sm text-on-surface-variant">PCI-DSS &amp; BSP Regulated Dual Security Channel</span></div></footer></body></html>
