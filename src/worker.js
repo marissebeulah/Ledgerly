@@ -287,6 +287,35 @@ async function verifyTotpCode(secret, code, lastStep) {
   return null;
 }
 
+const RECOVERY_CODE_COUNT = 8;
+
+function generateRecoveryCodes() {
+  const codes = [];
+  for (let index = 0; index < RECOVERY_CODE_COUNT; index++) {
+    const raw = base32Encode(crypto.getRandomValues(new Uint8Array(7)));
+    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`);
+  }
+  return codes;
+}
+
+function normalizeRecoveryCode(value) {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+async function hashRecoveryCode(code) {
+  return sha256Hex(`recovery:${normalizeRecoveryCode(code)}`);
+}
+
+async function replaceRecoveryCodes(env, userId) {
+  const codes = generateRecoveryCodes();
+  const hashes = await Promise.all(codes.map(hashRecoveryCode));
+  await env.DB.prepare("DELETE FROM recovery_codes WHERE user_id = ?").bind(userId).run();
+  await env.DB.batch(hashes.map(hash =>
+    env.DB.prepare("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)").bind(userId, hash)
+  ));
+  return codes;
+}
+
 function otpauthUri(email, secret) {
   const label = encodeURIComponent(`Ledgerly:${email}`);
   return `otpauth://totp/${label}?secret=${secret}&issuer=Ledgerly&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SECONDS}`;
@@ -451,12 +480,52 @@ app.post("/api/auth/register", async c => {
     throw error;
   }
 
+  const enrollment = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+  const recoveryCodes = enrollment ? await replaceRecoveryCodes(c.env, enrollment.id) : [];
+
   return c.json({
     enrollmentRequired: true,
     email,
     secret,
-    otpauthUri: otpauthUri(email, secret)
+    otpauthUri: otpauthUri(email, secret),
+    recoveryCodes
   }, 201);
+});
+
+app.post("/api/auth/login/recovery", async c => {
+  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  if (!allowRequest(`login-recovery:${ip}`, 10, 15 * 60 * 1000)) {
+    return c.json({ error: "Too many recovery attempts. Try again later." }, 429);
+  }
+  const body = await readBody(c);
+  const email = String(body.email || "").trim().toLowerCase();
+  const password = String(body.password || "");
+  const code = normalizeRecoveryCode(body.code);
+  if (!EMAIL_PATTERN.test(email) || !code) {
+    return c.json({ error: "Enter your email, password, and a recovery code." }, 400);
+  }
+  const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
+  const validPassword = user ? await verifyPassword(password, user.password_hash) : false;
+  if (!user || !validPassword || (c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL)) {
+    return c.json({ error: "The sign-in could not be completed." }, 401);
+  }
+  if (!user.totp_enabled) {
+    return c.json({ error: "This account does not use two-factor sign-in." }, 400);
+  }
+  const match = await c.env.DB
+    .prepare("SELECT id FROM recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL")
+    .bind(user.id, await hashRecoveryCode(code))
+    .first();
+  if (!match) {
+    return c.json({ error: "That recovery code is not valid or has already been used." }, 401);
+  }
+  await c.env.DB.prepare("UPDATE recovery_codes SET used_at = datetime('now') WHERE id = ?").bind(match.id).run();
+  const remaining = await c.env.DB
+    .prepare("SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ? AND used_at IS NULL")
+    .bind(user.id)
+    .first();
+  await createSession(c, user.id);
+  return c.json({ ...publicUser(user), recoveryCodesRemaining: remaining ? Number(remaining.total) : 0 });
 });
 
 app.post("/api/auth/register/confirm", async c => {

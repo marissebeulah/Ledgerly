@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.2.0";
+const APP_VERSION = "2.3.0";
 
 const state = {
   cashInAmount: 5000,
@@ -1093,7 +1093,7 @@ function showRegistration() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start account registration.");
       state.pendingSignupEmail = document.getElementById("registerEmail").value.trim().toLowerCase();
-      showTotpEnrollment(data.secret, data.otpauthUri);
+      showTotpEnrollment(data.secret, data.otpauthUri, data.recoveryCodes);
     } catch (registrationError) {
       error.textContent = registrationError.message;
     } finally {
@@ -1102,7 +1102,7 @@ function showRegistration() {
   });
 }
 
-function showTotpEnrollment(secret, uri) {
+function showTotpEnrollment(secret, uri, recoveryCodes) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
     <div class="login-brand"><div class="brand-mark">L</div><h1>Set up your code</h1></div>
@@ -1110,6 +1110,7 @@ function showTotpEnrollment(secret, uri) {
       <p class="auth-help">Scan this with Google Authenticator, Authy, Microsoft Authenticator, or any TOTP app, then enter the 6-digit code it shows.</p>
       <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
       <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong id="totpSecret">${escapeHtml(secret)}</strong></div>
+      ${recoveryCodes && recoveryCodes.length ? `<div class="recovery-panel"><strong>Backup recovery codes</strong><p>Save these somewhere private. Each one signs you in once if you lose your authenticator app.</p><ul class="recovery-codes">${recoveryCodes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>` : ""}
       <div class="field"><label for="enrollmentCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="enrollmentCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
       <p class="login-error" id="enrollmentError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="enrollmentButton">${icon("verified_user")} Verify and create account</button>
@@ -1166,10 +1167,12 @@ function showSignInVerification(email, password) {
       <div class="field"><label for="loginVerificationCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="loginVerificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
       <p class="login-error" id="loginVerificationError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="completeLoginButton">${icon("verified_user")} Verify and sign in</button>
+      <button class="text-button auth-switch" type="button" id="useRecoveryCode">Use a recovery code instead</button>
       <button class="text-button auth-switch" type="button" id="cancelLoginVerification">Back to sign in</button>
     </form>
   </div>`;
   document.getElementById("cancelLoginVerification").addEventListener("click", showLogin);
+  document.getElementById("useRecoveryCode").addEventListener("click", () => showRecoveryLogin(email, password));
   document.getElementById("loginVerificationForm").addEventListener("submit", async event => {
     event.preventDefault();
     const button = document.getElementById("completeLoginButton");
@@ -1187,6 +1190,47 @@ function showSignInVerification(email, password) {
       openAuthenticatedApp(data);
     } catch (verificationError) {
       error.textContent = verificationError.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+function showRecoveryLogin(email, password) {
+  document.querySelector(".app-shell").classList.add("signed-out");
+  app.innerHTML = `<div class="login-page view-enter">
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Use a recovery code</h1></div>
+    <form class="login-card card" id="recoveryForm">
+      <p class="auth-help">Enter one of the backup codes you saved when you set up <strong>${escapeHtml(email)}</strong>. Each code works once.</p>
+      <div class="field"><label for="recoveryCodeInput">Recovery code</label><div class="input-wrap">${icon("password")}<input id="recoveryCodeInput" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX" required></div></div>
+      <p class="login-error" id="recoveryError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="recoveryButton">${icon("login")} Sign in with recovery code</button>
+      <button class="text-button auth-switch" type="button" id="backToAuthenticator">Back to authenticator code</button>
+    </form>
+  </div>`;
+  document.getElementById("backToAuthenticator").addEventListener("click", () => showSignInVerification(email, password));
+  document.getElementById("recoveryForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = document.getElementById("recoveryButton");
+    const error = document.getElementById("recoveryError");
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/auth/login/recovery", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, code: document.getElementById("recoveryCodeInput").value })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Recovery sign-in failed.");
+      const remaining = data.recoveryCodesRemaining;
+      delete data.recoveryCodesRemaining;
+      openAuthenticatedApp(data);
+      if (typeof remaining === "number") {
+        showToast(remaining > 0 ? `Recovery code used. ${remaining} left.` : "All recovery codes are used. Add new ones from your account menu.");
+      }
+    } catch (recoveryError) {
+      error.textContent = recoveryError.message;
     } finally {
       button.disabled = false;
     }

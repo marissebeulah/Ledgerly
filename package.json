@@ -1,6 +1,6 @@
 {
   "name": "ledgerly",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "private": true,
   "description": "Mobile-first merchant wallet operations system",
   "type": "module",

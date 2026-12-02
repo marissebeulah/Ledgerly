@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.2.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.3.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 ## Rolling back a bad deploy
 
@@ -105,7 +105,15 @@ This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in 
 - A code can only be used once: the counter step of every accepted code is recorded in `totp_last_step` and older steps are rejected, so a code cannot be replayed.
 - Phone number is optional and is stored only as profile information; it is never used for verification.
 
-If you lose the authenticator app, there is no self-service reset. Sign in is blocked for that account; recover it by removing the second factor directly in the database, for example:
+### Recovery codes
+
+Enrollment also issues eight one-time backup codes, shown once under the QR code. They are stored only as SHA-256 hashes, are case-insensitive, and each one stops working after a single use. On the sign-in code screen, **Use a recovery code instead** swaps the 6-digit field for a backup code, and the toast afterwards reports how many codes are left.
+
+Codes are only issued during enrollment, so treat that screen as the one chance to save them. Signing up again with the same email before confirming the code restarts enrollment and issues a fresh set.
+
+### If everything is lost
+
+With the authenticator app gone and every recovery code used, sign-in is blocked. Recover the account by clearing the second factor directly in the database, for example:
 
 ```bash
 npx wrangler d1 execute ledgerly --remote \

@@ -614,6 +614,10 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
 .account-security-actions .button { min-height:42px; padding:8px; font-size:11px; }
 .auth-help { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
 .app-version { text-align:center; margin-top:12px; opacity:.8; }
+.recovery-panel { margin:12px 0 4px; padding:12px 14px; border:1px dashed var(--line,#d7dce5); border-radius:12px; background:rgba(15,23,42,.03); }
+.recovery-panel strong { display:block; font-size:13px; }
+.recovery-panel p { margin:4px 0 8px; color:var(--muted); font-size:12px; line-height:1.5; }
+.recovery-codes { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; margin:0; padding:0; list-style:none; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; letter-spacing:.04em; }
 .auth-switch { width:100%; min-height:40px; }
 .login-card small { color:var(--muted); font-size:11px; }
 .bank-account-list { display:flex; flex-direction:column; gap:8px; }
