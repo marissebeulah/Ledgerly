@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.3.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.4.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 ## Rolling back a bad deploy
 
@@ -109,7 +109,9 @@ This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in 
 
 Enrollment also issues eight one-time backup codes, shown once under the QR code. They are stored only as SHA-256 hashes, are case-insensitive, and each one stops working after a single use. On the sign-in code screen, **Use a recovery code instead** swaps the 6-digit field for a backup code, and the toast afterwards reports how many codes are left.
 
-Codes are shown only once, so save them when they appear. If they are lost, **Backup recovery codes** in **Profile & Security** issues a fresh set and invalidates the old ones (limited to 5 requests per hour); signing up again with the same email before confirming enrollment also restarts setup with new codes.
+Codes are shown only once, so save them when they appear. If they are lost, **Backup recovery codes** in **Profile & Security** issues a fresh set and invalidates the old ones (limited to 5 requests per hour); the button also shows how many unused codes remain. Signing up again with the same email before confirming enrollment restarts setup with new codes.
+
+Changing phones? **Replace authenticator app** in the same menu asks for your password, then shows a new QR code and a new set of recovery codes. The old entry in your authenticator app stops working as soon as the new code is confirmed.
 
 ### If everything is lost
 
@@ -127,6 +129,28 @@ The profile, second-factor status, password change, and sign-out controls are in
 Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
 
 **Important:** Ledgerly is still a local/demo merchant system, not a regulated wallet. Rail balances and transfers are simulated; no real funds move. Personal and bank-account details are stored in D1 without encryption at rest. Do not enter real bank credentials or use this app to hold funds until it has undergone a production security review and the financial-provider integrations, data encryption, recovery, monitoring, and compliance controls are implemented.
+
+## Moving to another Cloudflare account
+
+Sign in to the destination account first (`npx wrangler login`), create a database there, and decide whether to carry the data across.
+
+```bash
+# 1. from the current account: dump the tables to SQL
+npm run db:export            # writes .d1-export/ledgerly-data.sql
+
+# 2. log in to the destination account, then
+npx wrangler d1 create ledgerly
+#    put the new database_id (and account_id) into wrangler.jsonc
+
+# 3. apply the schema, then replay the data
+npm run db:migrate
+npx wrangler d1 execute ledgerly --remote --file=.d1-export/ledgerly-data.sql
+
+# 4. deploy
+npm run deploy
+```
+
+The export is plain SQL built from the live tables, and its `DELETE FROM` lines replace existing rows, so replay it only into an empty or disposable database. It contains password hashes, authenticator secrets, session tokens, and recovery-code hashes: keep `.d1-export/` private (it is gitignored) and delete the file once the import succeeds.
 
 ## Bound bank accounts
 

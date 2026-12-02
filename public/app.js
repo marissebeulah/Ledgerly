@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.3.0";
+const APP_VERSION = "2.4.0";
 
 const state = {
   cashInAmount: 5000,
@@ -1237,6 +1237,85 @@ function showRecoveryLogin(email, password) {
   });
 }
 
+function openTwoFactorReset() {
+  openModal(`
+    <div class="sheet-header"><div><h3>Replace authenticator app</h3><span class="eyebrow">For a new phone</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <form id="resetTwoFactorForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
+      <p class="auth-help">Confirm your password to start a new authenticator setup. The entry already in your app stops working, and new backup codes are issued.</p>
+      <div class="field"><label for="resetPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="resetPassword" type="password" autocomplete="current-password" required></div></div>
+      <p class="login-error" id="resetTwoFactorError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="resetTwoFactorSubmit">${icon("sync")} Start new setup</button>
+    </form>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#resetTwoFactorForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const error = document.getElementById("resetTwoFactorError");
+    const button = document.getElementById("resetTwoFactorSubmit");
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/me/two-factor/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: document.getElementById("resetPassword").value })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start a new authenticator setup.");
+      showTwoFactorEnrollment(data.secret, data.otpauthUri, data.recoveryCodes);
+    } catch (resetError) {
+      error.textContent = resetError.message;
+      button.disabled = false;
+    }
+  });
+}
+
+function showTwoFactorEnrollment(secret, uri, recoveryCodes) {
+  openModal(`
+    <div class="sheet-header"><div><h3>Scan the new code</h3><span class="eyebrow">New authenticator</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
+    <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
+    <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong>${escapeHtml(secret)}</strong></div>
+    <form id="confirmTwoFactorForm" style="margin-top:12px">
+      <div class="field"><label for="confirmTwoFactorCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="confirmTwoFactorCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
+      <p class="login-error" id="confirmTwoFactorError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="confirmTwoFactorButton" style="width:100%">${icon("verified_user")} Activate new app</button>
+    </form>
+    ${recoveryCodes && recoveryCodes.length ? `<div class="recovery-panel"><strong>New backup recovery codes</strong><p>Save these; the previous codes no longer work.</p><ul class="recovery-codes">${recoveryCodes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>` : ""}
+  `);
+  const qrContainer = document.getElementById("totpQr");
+  if (qrContainer && window.QRCode && uri) {
+    try {
+      new window.QRCode(qrContainer, { text: uri, width: 160, height: 160, correctLevel: window.QRCode.CorrectLevel.M });
+    } catch (qrError) {
+      console.error("QR render failed", qrError);
+    }
+  }
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#confirmTwoFactorForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = document.getElementById("confirmTwoFactorButton");
+    const error = document.getElementById("confirmTwoFactorError");
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/auth/register/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: state.user?.email || "", code: document.getElementById("confirmTwoFactorCode").value })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not activate the new authenticator.");
+      state.user = data;
+      closeModal();
+      showToast("Authenticator app replaced");
+    } catch (confirmError) {
+      error.textContent = confirmError.message;
+      button.disabled = false;
+    }
+  });
+}
+
 async function openAccountCenter() {
   let accounts = [];
   let accountLoadError = "";
@@ -1280,6 +1359,7 @@ async function openAccountCenter() {
       <button class="button" id="editProfileButton">${icon("manage_accounts")} Edit profile</button>
       <button class="button" id="changePasswordButton">${icon("lock_reset")} Change password</button>
       <button class="button" id="recoveryCodesButton" style="grid-column:1/-1">${icon("verified_user")} Backup recovery codes</button>
+      <button class="button" id="resetTwoFactorButton" style="grid-column:1/-1">${icon("sync")} Replace authenticator app</button>
     </div>
     <div id="recoveryCodesPanel"></div>
     <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
@@ -1305,6 +1385,15 @@ async function openAccountCenter() {
       panel.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
     }
   });
+  bottomSheet.querySelector("#resetTwoFactorButton").addEventListener("click", openTwoFactorReset);
+  fetch("/api/me/recovery-codes")
+    .then(response => (response.ok ? response.json() : null))
+    .then(data => {
+      const button = document.getElementById("recoveryCodesButton");
+      if (!button || !data || typeof data.recoveryCodesRemaining !== "number") return;
+      button.innerHTML = `${icon("verified_user")} Backup recovery codes · ${data.recoveryCodesRemaining} unused`;
+    })
+    .catch(() => {});
   bottomSheet.querySelector("#addBankAccount").addEventListener("click", openAddBankAccount);
   bottomSheet.querySelector("#logoutButton").addEventListener("click", async () => {
     try {

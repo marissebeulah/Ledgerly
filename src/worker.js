@@ -580,6 +580,33 @@ app.post("/api/me/profile", requireAuth, async c => {
   return c.json(publicUser(user));
 });
 
+app.get("/api/me/recovery-codes", requireAuth, async c => {
+  const row = await c.env.DB
+    .prepare("SELECT COUNT(*) AS remaining FROM recovery_codes WHERE user_id = ? AND used_at IS NULL")
+    .bind(c.get("user").id)
+    .first();
+  return c.json({ recoveryCodesRemaining: row ? Number(row.remaining) : 0 });
+});
+
+app.post("/api/me/two-factor/reset", requireAuth, async c => {
+  if (!allowRequest(`two-factor-reset:${c.get("user").id}`, 5, 60 * 60 * 1000)) {
+    return c.json({ error: "Too many reset requests. Try again later." }, 429);
+  }
+  const body = await readBody(c);
+  const password = String(body.password || "");
+  const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(c.get("user").id).first();
+  if (!user || !(await verifyPassword(password, user.password_hash))) {
+    return c.json({ error: "That password is not correct." }, 401);
+  }
+  const secret = generateTotpSecret();
+  await c.env.DB
+    .prepare("UPDATE users SET totp_secret = ?, totp_last_step = 0, totp_enabled = 0 WHERE id = ?")
+    .bind(secret, user.id)
+    .run();
+  const recoveryCodes = await replaceRecoveryCodes(c.env, user.id);
+  return c.json({ secret, otpauthUri: otpauthUri(user.email, secret), recoveryCodes });
+});
+
 app.post("/api/me/recovery-codes", requireAuth, async c => {
   if (!allowRequest(`recovery-codes:${c.get("user").id}`, 5, 60 * 60 * 1000)) {
     return c.json({ error: "Too many recovery code requests. Try again later." }, 429);
@@ -592,7 +619,7 @@ app.post("/api/me/recovery-codes", requireAuth, async c => {
     return c.json({ error: "Set up your authenticator app before creating recovery codes." }, 400);
   }
   const recoveryCodes = await replaceRecoveryCodes(c.env, c.get("user").id);
-  return c.json({ recoveryCodes });
+  return c.json({ recoveryCodes, recoveryCodesRemaining: recoveryCodes.length });
 });
 
 app.post("/api/me/password", requireAuth, async c => {

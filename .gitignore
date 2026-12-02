@@ -21,4 +21,5 @@ Thumbs.db
 .tools/
 
 .wrangler/
+.d1-export/
 .dev.vars
