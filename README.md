@@ -1,16 +1,75 @@
 # Ledgerly
 
-A mobile-first e-wallet merchant operations system.
+A mobile-first e-wallet merchant operations system that runs free on Cloudflare Workers with a D1 database.
 
-## Run
+## Project layout
 
-```powershell
-cd D:\Systems\Ledgerly
+- `src/worker.js` — API (Hono) running on Cloudflare Workers
+- `public/` — the app shell, served as Workers static assets
+- `migrations/` — D1 schema migrations
+- `seed/demo.sql` — optional local-only demo data
+- `wrangler.jsonc` — Worker, assets, and D1 bindings
+
+## Run locally
+
+```bash
 npm install
-npm start
+npx wrangler d1 migrations apply ledgerly --local
+npm run db:seed:local
+npm run dev
 ```
 
-Open http://localhost:4173.
+Open http://localhost:8787.
+
+`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only.
+
+## Deploy free to a workers.dev domain
+
+Cloudflare gives every account a free `*.workers.dev` subdomain. Deployment is free on the Workers Free plan and needs no server of your own.
+
+These steps are already completed for this project (the live database ID is in `wrangler.jsonc`); they apply to a fresh account or a fresh clone.
+
+1. Sign in: `npx wrangler login`
+2. Create the database: `npx wrangler d1 create ledgerly`
+   Copy the printed `database_id` into `wrangler.jsonc`, replacing `00000000-0000-0000-0000-000000000000`.
+3. Apply the schema: `npm run db:migrate`
+4. Deploy: `npm run deploy`
+
+Your app is then at `https://ledgerly.<your-subdomain>.workers.dev`. The subdomain is chosen once per account in the Cloudflare dashboard under **Workers & Pages**.
+
+No secrets are required. Sign-in codes come from an authenticator app on the phone, so there is no SMS provider, no per-message charge, and no third-party account.
+
+### About a "free domain"
+
+Cloudflare does not include a free custom domain. Every account gets a free `*.workers.dev` address, which is permanent and does not expire. If you later want `ledgerly.com` or similar, Cloudflare Registrar sells domains at cost (roughly $10/year, not free); after adding it as a zone you can attach it to this Worker as a Custom Domain at no extra hosting cost.
+
+## Updating a deployed app
+
+This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and the database ID in `wrangler.jsonc` points at the live D1 database. Every `npm run deploy` replaces the live code in place: the URL and the data in D1 both stay the same.
+
+- **UI or Worker code change:** `npm run deploy`
+- **Schema change:** add a new file such as `migrations/0003_add_something.sql`, then `npm run db:migrate` followed by `npm run deploy`
+- Never edit a migration that has already been applied; it is recorded and will not run again.
+- Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
+- Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
+
+The app version shown at the bottom of **Profile & Security** (currently `2.2.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+
+## Rolling back a bad deploy
+
+Cloudflare keeps version history for the Worker, so a bad release can be undone without touching your data.
+
+```bash
+# see what is live and which versions exist
+npx wrangler deployments list
+
+# roll back to a specific version ID
+npx wrangler rollback <version-id> --message "Reason for rollback"
+```
+
+In the dashboard: **Workers & Pages** → `ledgerly` → **Deployments** → pick the version → **Rollback**. The first deploy of this repo is version `16d86b18-f325-41dd-a66d-0758dc4892e3`.
+
+Rolling back restores **code only**. Applied migrations stay applied, and rows written after the bad deploy stay in the database. If a bad migration is the problem, roll the code back and ship a compensating migration rather than deleting data.
 
 ## Install as a phone app
 
@@ -19,48 +78,60 @@ Ledgerly includes PWA installation support:
 - Android/Chrome: open the app, then use the install icon or browser **Add to Home screen** menu.
 - iPhone/Safari: tap Share, then **Add to Home Screen**.
 - Installed mode opens in portrait fullscreen and uses offline shell caching.
+- Fonts, icons, QR libraries, and app assets are self-hosted from `public/`; the app makes no third-party CDN requests and can load its shell while offline.
 - API operations require network connectivity.
+
+## Static files
+
+Browser assets live in `public/` and are served from the site root. Source files, migrations, and package files are outside that folder, so they are not exposed over HTTP.
 
 ## Demo account
 
-Local development only:
+Local development only, after running `npm run db:seed:local`:
 
 - Email: `cashier@ledgerly.local`
 - Password: `Ledgerly123!`
 
-The demo account is disabled when `NODE_ENV=production`.
-It is not phone-verified and is intended only for local testing; change its password before personal use.
+Do not run `npm run db:seed` against a deployed database: the seed creates an account with a publicly known password and no second factor. It is intended only for local testing.
 
 ## Account security
 
-Select **Create a new account** on the sign-in screen. New accounts require SMS verification. Verified accounts also receive a one-time SMS code when signing in. The profile, phone-verification status, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as bcrypt hashes. Password changes revoke other active sessions.
+Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly then shows a QR code: scan it with any authenticator app (Google Authenticator, Authy, Microsoft Authenticator, 1Password, …) and enter the 6-digit code it displays. The account exists only once that code is confirmed, and every future sign-in asks for the current code after the password.
 
-SMS uses Twilio Verify. Set these server environment variables before starting Ledgerly; do not put credentials in the browser or commit them:
+This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in the Worker:
 
-- `TWILIO_ACCOUNT_SID`
-- `TWILIO_AUTH_TOKEN`
-- `TWILIO_VERIFY_SERVICE_SID`
+- No SMS provider, no API keys, no per-code cost, no phone number required.
+- The shared secret is generated in the Worker and stored in the `users` table; the code is computed by the Worker and compared against the app's code within a ±30-second window.
+- A code can only be used once: the counter step of every accepted code is recorded in `totp_last_step` and older steps are rejected, so a code cannot be replayed.
+- Phone number is optional and is stored only as profile information; it is never used for verification.
 
-PowerShell example (replace placeholders locally; never send or commit the secret values):
+If you lose the authenticator app, there is no self-service reset. Sign in is blocked for that account; recover it by removing the second factor directly in the database, for example:
 
-```powershell
-$env:TWILIO_ACCOUNT_SID = "AC..."
-$env:TWILIO_AUTH_TOKEN = "your-secret-token"
-$env:TWILIO_VERIFY_SERVICE_SID = "VA..."
-npm start
+```bash
+npx wrangler d1 execute ledgerly --remote \
+  --command "UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE email = 'you@example.com'"
 ```
 
-If these are missing, account creation and SMS-protected sign-ins are unavailable, by design. Production mode rejects HTTP; terminate HTTPS at the server or a trusted reverse proxy. If you use one trusted proxy, set `TRUST_PROXY=1` so Secure cookies and HSTS are enabled from the original HTTPS connection.
+Then register the same email again to re-enroll a new authenticator. Deleting the account's rows also works, at the cost of its transaction history.
 
-**Important:** Ledgerly is still a local/demo merchant system, not a regulated wallet. Rail balances and transfers are simulated; no real funds move. Personal and bank-account details are currently stored in the local SQLite database without encryption at rest. Do not enter real bank credentials or use this app to hold funds until it has undergone a production security review and the financial-provider integrations, data encryption, recovery, monitoring, and compliance controls are implemented.
+The profile, second-factor status, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
+
+Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
+
+**Important:** Ledgerly is still a local/demo merchant system, not a regulated wallet. Rail balances and transfers are simulated; no real funds move. Personal and bank-account details are stored in D1 without encryption at rest. Do not enter real bank credentials or use this app to hold funds until it has undergone a production security review and the financial-provider integrations, data encryption, recovery, monitoring, and compliance controls are implemented.
 
 ## Bound bank accounts
 
 Tap the circular account/avatar button in the top-right corner, then choose **Add Bank**.
-Ledgerly can store bank name, account name, masked account number, account type, default status, and verification state in SQLite.
-
-Ledgerly stores users, sessions, rail balances, and transactions in `ledgerly.db` using SQLite. API routes require an authenticated session.
+Ledgerly can store bank name, account name, masked account number, account type, default status, and verification state in D1.
 
 ## Reports
 
 Choose **From date** and **To date** to view an inclusive transaction date range. Reports and CSV exports can also be filtered by payment rail.
+
+## Free-plan notes
+
+- Workers Free: 100,000 requests/day and 10 ms of metered CPU per request. Password hashing uses native WebCrypto PBKDF2, which runs in the runtime's native crypto layer rather than metered JavaScript. Authenticator codes use native HMAC-SHA1 the same way. PBKDF2 is capped at 100,000 iterations because the Workers runtime rejects higher iteration counts at runtime, not at build time, so raising it makes every password check fail in production.
+- D1 Free: several million row reads per day and 5 GB storage. See https://developers.cloudflare.com/d1/platform/pricing/ for current limits.
+- Sign-in rate limiting is kept in Worker memory per isolate, so it is best-effort across Cloudflare's many isolates.
+- The old SQLite file (`ledgerly.db`) is not used by this version and its data is not migrated automatically.

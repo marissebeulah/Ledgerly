@@ -17,3 +17,8 @@ coverage/
 
 .DS_Store
 Thumbs.db
+
+.tools/
+
+.wrangler/
+.dev.vars

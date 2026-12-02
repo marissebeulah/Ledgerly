@@ -1,16 +1,21 @@
 {
   "name": "ledgerly",
-  "version": "1.0.0",
+  "version": "2.2.0",
   "private": true,
   "description": "Mobile-first merchant wallet operations system",
-  "main": "server.js",
+  "type": "module",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply ledgerly --local",
+    "db:migrate": "wrangler d1 migrations apply ledgerly --remote",
+    "db:seed:local": "wrangler d1 execute ledgerly --local --file=./seed/demo.sql",
+    "db:seed": "wrangler d1 execute ledgerly --remote --file=./seed/demo.sql"
   },
   "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^12.5.0",
-    "express": "^5.1.0"
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
   }
 }

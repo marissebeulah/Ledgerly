@@ -2,6 +2,8 @@ const app = document.getElementById("app");
 const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
+let lastFocusedElement = null;
+const APP_VERSION = "2.2.0";
 
 const state = {
   cashInAmount: 5000,
@@ -24,16 +26,12 @@ const state = {
   user: null
 };
 
-const transactions = [
-  { type: "in", rail: "GCash", name: "Juan D.", mobile: "0917-***-4829", amount: 5000, fee: 10, time: "2:32 PM", ref: "INP-20250518-8823190" },
-  { type: "out", rail: "Maya", name: "Angelica R.", mobile: "0928-***-1102", amount: 2500, fee: 10, time: "2:15 PM", ref: "OUT-20250518-5519201" },
-  { type: "in", rail: "GrabPay", name: "Maria S.", mobile: "0905-***-1920", amount: 1200, fee: 5, time: "1:58 PM", ref: "INP-20250518-2209145" },
-  { type: "out", rail: "GCash", name: "Roberto C.", mobile: "0919-***-7772", amount: 1200, fee: 10, time: "1:43 PM", ref: "OUT-20250518-4918830" },
-  { type: "in", rail: "ShopeePay", name: "Carla M.", mobile: "0966-***-4182", amount: 300, fee: 5, time: "12:48 PM", ref: "INP-20250518-3041829" }
-];
-
 function peso(value) {
   return "₱" + Number(value).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`;
 }
 
 function showToast(message) {
@@ -44,8 +42,16 @@ function showToast(message) {
 }
 
 function openModal(html) {
+  lastFocusedElement = document.activeElement;
   bottomSheet.innerHTML = html;
   modalBackdrop.hidden = false;
+  document.body.classList.add("modal-open");
+  const shell = document.querySelector(".app-shell");
+  if (shell) shell.inert = true;
+  requestAnimationFrame(() => {
+    const target = bottomSheet.querySelector(".sheet-close, [autofocus], button, input, select, textarea, a[href]");
+    target?.focus({ preventScroll: true });
+  });
 }
 
 function closeModal() {
@@ -54,6 +60,13 @@ function closeModal() {
   state.qrScannerStop = null;
   state.qrStream = null;
   modalBackdrop.hidden = true;
+  document.body.classList.remove("modal-open");
+  const shell = document.querySelector(".app-shell");
+  if (shell) shell.inert = false;
+  if (lastFocusedElement && document.contains(lastFocusedElement)) {
+    lastFocusedElement.focus({ preventScroll: true });
+  }
+  lastFocusedElement = null;
 }
 
 function dashboardView() {
@@ -61,7 +74,7 @@ function dashboardView() {
     <div class="page view-enter">
       <section class="liquidity-banner">
         <div class="liquidity-left">
-          <div class="liquidity-icon"><span class="material-symbols-rounded">account_balance_wallet</span></div>
+          <div class="liquidity-icon">${icon("account_balance_wallet")}</div>
           <div><p class="liquidity-label">Combined Total Liquidity</p><p class="liquidity-value" id="dashboardLiquidity">₱0.00</p></div>
         </div>
         <div class="balanced-pill"><i></i> Balanced</div>
@@ -72,8 +85,8 @@ function dashboardView() {
           <div class="hero-label">Total E-Wallet Float</div>
           <div class="hero-badge">Demo wallet</div>
         </div>
-        <div class="hero-amount"><strong id="dashboardFloat">₱0.00</strong><span>PHP</span><button class="eye-button" id="eyeToggle" aria-label="Hide balance"><span class="material-symbols-rounded">visibility</span></button></div>
-        <div class="hero-foot"><div><span class="material-symbols-rounded">hub</span> 6 Linked Merchant Rails</div><div class="synced">Synced 2m ago</div></div>
+        <div class="hero-amount"><strong id="dashboardFloat">₱0.00</strong><span>PHP</span><button class="eye-button" id="eyeToggle" aria-label="Hide balance">${icon("visibility")}</button></div>
+        <div class="hero-foot"><div>${icon("hub")} 6 Linked Merchant Rails</div><div class="synced">Synced 2m ago</div></div>
       </section>
 
       <section class="metrics">
@@ -88,18 +101,18 @@ function dashboardView() {
       </section>
 
       <section class="alert-card" id="lowFloatAlert" hidden>
-        <div class="alert-icon"><span class="material-symbols-rounded">warning</span></div>
+        <div class="alert-icon">${icon("warning")}</div>
         <div class="alert-copy">
           <div class="alert-copy-head"><span>Low Float Alert</span><span id="lowFloatRail"></span></div>
           <p>Balance is <strong id="lowFloatAmount"></strong>, below the recommended float of <strong id="lowFloatThreshold"></strong>.</p>
-          <div class="alert-actions"><button class="button small danger" id="topUpButton"><span class="material-symbols-rounded">add_circle</span> One-Tap Top-Up</button><span>Min deposit ₱5k</span></div>
+          <div class="alert-actions"><button class="button small danger" id="topUpButton">${icon("add_circle")} One-Tap Top-Up</button><span>Min deposit ₱5k</span></div>
         </div>
       </section>
 
       <section class="primary-actions">
-        <button class="quick-action primary" data-go="cash-in"><div class="action-icon"><span class="material-symbols-rounded">move_to_inbox</span></div><span>Cash-In</span><small>Add to Wallet</small></button>
-        <button class="quick-action" data-go="cash-out"><div class="action-icon"><span class="material-symbols-rounded">outbox</span></div><span>Cash-Out</span><small>Disburse Cash</small></button>
-        <button class="quick-action" data-go="ledger"><div class="action-icon"><span class="material-symbols-rounded">assessment</span></div><span>Reports</span><small>Audit Ledger</small></button>
+        <button class="quick-action primary" data-go="cash-in"><div class="action-icon">${icon("move_to_inbox")}</div><span>Cash-In</span><small>Add to Wallet</small></button>
+        <button class="quick-action" data-go="cash-out"><div class="action-icon">${icon("outbox")}</div><span>Cash-Out</span><small>Disburse Cash</small></button>
+        <button class="quick-action" data-go="ledger"><div class="action-icon">${icon("assessment")}</div><span>Reports</span><small>Audit Ledger</small></button>
       </section>
 
       <section class="page" style="gap:10px">
@@ -125,13 +138,13 @@ function railCard(mark, name, amount, limit, low = false) {
   return `<article class="rail-card card ${low ? "low" : ""}" data-rail="${name}">
     <div class="rail-head"><div class="rail-name"><div class="rail-logo">${mark}</div>${name}</div>${low ? '<span class="low-pill">Low</span>' : '<i class="status-dot"></i>'}</div>
     <strong data-rail-balance>₱${amount}</strong><span class="rail-limit">Limit: ₱${limit}</span>
-    <button class="button small ${low ? "danger" : ""}" ${low ? 'data-action="topup"' : ""}>${low ? '<span class="material-symbols-rounded">priority_high</span>Top Up Now' : '<span class="material-symbols-rounded">swap_horiz</span>Transfer'}</button>
+    <button class="button small ${low ? "danger" : ""}" ${low ? 'data-action="topup"' : ""}>${low ? `${icon("priority_high")}Top Up Now` : `${icon("swap_horiz")}Transfer`}</button>
   </article>`;
 }
 
 function feedItem(type, mobile, rail, meta, amount, fee = 0) {
   const positive = amount > 0;
-  return `<article class="feed-card"><div class="feed-left"><div class="feed-icon"><span class="material-symbols-rounded">${positive ? "move_to_inbox" : "outbox"}</span></div><div class="feed-main"><strong>${escapeHtml(mobile)} <span class="status-pill" style="padding:2px 6px;font-size:8px">${escapeHtml(rail)}</span></strong><span>${escapeHtml(meta)}</span></div></div><div class="feed-amount ${positive ? "" : "out"}"><strong>${positive ? "+" : "-"}${peso(Math.abs(amount))}</strong><span>Fee ${peso(fee)}</span></div></article>`;
+  return `<article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon(positive ? "move_to_inbox" : "outbox")}</div><div class="feed-main"><strong>${escapeHtml(mobile)} <span class="status-pill" style="padding:2px 6px;font-size:8px">${escapeHtml(rail)}</span></strong><span>${escapeHtml(meta)}</span></div></div><div class="feed-amount ${positive ? "" : "out"}"><strong>${positive ? "+" : "-"}${peso(Math.abs(amount))}</strong><span>Fee ${peso(fee)}</span></div></article>`;
 }
 
 function cashInView() {
@@ -144,42 +157,44 @@ function cashInView() {
 
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">1</div><h3>Select Customer E-Wallet</h3></div>
-        <div class="rail-picker" id="railPicker">
-          ${railChip("G", "GCash", "Instant • QR Ph", true)}
-          ${railChip("M", "Maya", "Instant")}
-          ${railChip("GP", "GrabPay", "Instant")}
-          ${railChip("SP", "ShopeePay", "Instant")}
-          ${railChip("C", "Coins.ph", "Wallet & Crypto")}
-          ${railChip("GT", "GoTyme", "Bank • Instant")}
-          ${railChip("MB", "MariBank", "Bank • Instant")}
+        <div class="rail-picker" id="railPicker" role="group" aria-label="Customer e-wallet">
+          ${[
+            ["G", "GCash", "Instant • QR Ph"],
+            ["M", "Maya", "Instant"],
+            ["GP", "GrabPay", "Instant"],
+            ["SP", "ShopeePay", "Instant"],
+            ["C", "Coins.ph", "Wallet & Crypto"],
+            ["GT", "GoTyme", "Bank • Instant"],
+            ["MB", "MariBank", "Bank • Instant"]
+          ].map(([mark, name, meta]) => railChip(mark, name, meta, state.selectedRail === name)).join("")}
         </div>
       </section>
 
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">2</div><h3>Customer Details & Amount</h3></div>
         <div class="form-card card">
-          <div class="field"><label>Recipient Mobile Number</label><div class="input-wrap"><span class="material-symbols-rounded">phone_iphone</span><input id="customerMobile" type="tel" value="0917 842 1930"><button class="icon-button" id="scanButton"><span class="material-symbols-rounded">qr_code_scanner</span></button></div></div>
-          <div class="field"><label>Cash-In Amount</label><div class="chip-row" id="cashInChips">${[500,1000,5000,10000].map(v => `<button class="chip ${v === state.cashInAmount ? "active" : ""}" data-amount="${v}">${peso(v).replace(".00","")}</button>`).join("")}</div>
-          <div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashInAmount" inputmode="numeric" value="${state.cashInAmount.toLocaleString("en-PH")}"></div></div>
+          <div class="field"><label for="customerMobile">Recipient Mobile Number</label><div class="input-wrap">${icon("phone_iphone")}<input id="customerMobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="0917 842 1930"><button class="icon-button" type="button" id="scanButton" aria-label="Scan customer QR code">${icon("qr_code_scanner")}</button></div></div>
+          <div class="field"><label for="cashInAmount">Cash-In Amount</label><div class="chip-row" id="cashInChips" role="group" aria-label="Quick cash-in amounts">${[500,1000,5000,10000].map(v => `<button class="chip ${v === state.cashInAmount ? "active" : ""}" type="button" data-amount="${v}" aria-pressed="${v === state.cashInAmount}">${peso(v).replace(".00","")}</button>`).join("")}</div>
+          <div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashInAmount" inputmode="numeric" autocomplete="off" aria-label="Cash-in amount" value="${state.cashInAmount.toLocaleString("en-PH")}"></div></div>
         </div>
         <div class="summary-card card">
           <div class="summary-line"><span>Cash-In Fee</span><strong id="cashInFee">${state.cashInAmount <= 500 ? "₱5.00" : "₱10.00"}</strong></div>
-          <div class="summary-line"><span>Selected Rail</span><strong id="selectedRailName">${state.selectedRail}</strong></div>
+          <div class="summary-line"><span>Selected Rail</span><strong id="selectedRailName">${escapeHtml(state.selectedRail)}</strong></div>
           <div class="summary-line total"><span>Customer Receives</span><strong id="cashInTotal">${peso(state.cashInAmount)}</strong></div>
         </div>
       </section>
       <div class="sticky-action">
         <div class="qr-actions">
-          <button class="button" id="scanQrButton"><span class="material-symbols-rounded">qr_code_scanner</span> Scan QR</button>
-          <button class="button primary" id="generateQrButton"><span class="material-symbols-rounded">qr_code_2</span> Generate QR</button>
+          <button class="button" type="button" id="scanQrButton">${icon("qr_code_scanner")} Scan QR</button>
+          <button class="button primary" type="button" id="generateQrButton">${icon("qr_code_2")} Generate QR</button>
         </div>
-        <button class="button primary confirm-cashin" id="confirmCashIn"><span class="material-symbols-rounded">check_circle</span> Confirm Cash-In</button>
+        <button class="button primary confirm-cashin" type="button" id="confirmCashIn">${icon("check_circle")} Confirm Cash-In</button>
       </div>
     </div>`;
 }
 
 function railChip(mark, name, meta, selected = false) {
-  return `<button class="rail-chip ${selected ? "selected" : ""}" data-rail="${name}"><div class="rail-logo">${mark}</div><div><strong>${name}</strong><span>${meta}</span></div></button>`;
+  return `<button type="button" class="rail-chip ${selected ? "selected" : ""}" data-rail="${escapeHtml(name)}" aria-pressed="${selected}"><div class="rail-logo">${escapeHtml(mark)}</div><div><strong>${escapeHtml(name)}</strong><span>${escapeHtml(meta)}</span></div></button>`;
 }
 
 function cashOutView() {
@@ -187,29 +202,38 @@ function cashOutView() {
     <div class="page view-enter">
       <section class="operating-banner">
         <div class="hero-row"><div class="eyebrow">Cash Disbursement</div><div class="status-pill">Ready</div></div>
-        <div class="hero-row" style="margin-top:10px"><div><div class="eyebrow">Available Cash</div><strong style="font-size:24px">₱142,850.00</strong></div><span style="font-size:10px">Mobile POS</span></div>
+        <div class="hero-row" style="margin-top:10px"><div><div class="eyebrow">Available Cash</div><strong style="font-size:clamp(20px,6vw,24px)">₱142,850.00</strong></div><span style="font-size:10px">Mobile POS</span></div>
       </section>
 
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">1</div><h3>Select Incoming E-Wallet</h3></div>
-        <div class="rail-picker" id="outRailPicker">${railChip("G","GCash","Tiered Fee",true)}${railChip("M","Maya","Tiered Fee")}${railChip("GP","GrabPay","Tiered Fee")}${railChip("SP","ShopeePay","Tiered Fee")}${railChip("GT","GoTyme","Bank • Tiered Fee")}${railChip("MB","MariBank","Bank • Tiered Fee")}</div>
+        <div class="rail-picker" id="outRailPicker" role="group" aria-label="Incoming e-wallet">
+          ${[
+            ["G", "GCash", "Tiered Fee"],
+            ["M", "Maya", "Tiered Fee"],
+            ["GP", "GrabPay", "Tiered Fee"],
+            ["SP", "ShopeePay", "Tiered Fee"],
+            ["GT", "GoTyme", "Bank • Tiered Fee"],
+            ["MB", "MariBank", "Bank • Tiered Fee"]
+          ].map(([mark, name, meta]) => railChip(mark, name, meta, state.selectedOutRail === name)).join("")}
+        </div>
       </section>
 
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">2</div><h3>Verify Cash-Out</h3></div>
         <div class="form-card card">
-          <div class="field"><label>Customer Mobile Number</label><div class="input-wrap"><span class="material-symbols-rounded">phone_iphone</span><input type="tel" value="+63 0917 555 0192"></div></div>
-          <div class="field"><label>Provider Reference <button type="button" class="text-button" id="matchSmsButton" style="float:right">Match SMS</button></label><div class="input-wrap"><span class="material-symbols-rounded">tag</span><input id="providerReference" value="# GC-8492019482"></div></div>
-          <div class="field"><label>Withdrawal Amount</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashOutAmount" inputmode="numeric" value="${state.cashOutAmount.toLocaleString("en-PH")}"></div>
-          <div class="chip-row">${[1000,5000,10000,25000].map(v => `<button class="chip ${v === state.cashOutAmount ? "active" : ""}" data-cashout="${v}">${peso(v).replace(".00","")}</button>`).join("")}</div></div>
+          <div class="field"><label for="cashOutMobile">Customer Mobile Number</label><div class="input-wrap">${icon("phone_iphone")}<input id="cashOutMobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="+63 0917 555 0192"></div></div>
+          <div class="field"><label for="providerReference">Provider Reference <button type="button" class="text-button" id="matchSmsButton" style="float:right">Match SMS</button></label><div class="input-wrap">${icon("tag")}<input id="providerReference" autocomplete="off" maxlength="40" value="# GC-8492019482"></div></div>
+          <div class="field"><label for="cashOutAmount">Withdrawal Amount</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashOutAmount" inputmode="numeric" autocomplete="off" aria-label="Withdrawal amount" value="${state.cashOutAmount.toLocaleString("en-PH")}"></div>
+          <div class="chip-row" role="group" aria-label="Quick withdrawal amounts">${[1000,5000,10000,25000].map(v => `<button class="chip ${v === state.cashOutAmount ? "active" : ""}" type="button" data-cashout="${v}" aria-pressed="${v === state.cashOutAmount}">${peso(v).replace(".00","")}</button>`).join("")}</div></div>
         </div>
         <div class="summary-card card">
           <div class="summary-line"><span>Cash-Out Amount</span><strong id="outGross">${peso(state.cashOutAmount)}</strong></div>
           <div class="summary-line"><span>Merchant Fee</span><strong>+₱10.00</strong></div>
-          <div class="summary-line total"><span>Cash to Hand</span><strong id="outCash">${peso(state.cashOutAmount - 10)}</strong></div>
+          <div class="summary-line total"><span>Cash to Hand</span><strong id="outCash">${peso(Math.max(0, state.cashOutAmount - 10))}</strong></div>
         </div>
       </section>
-      <div class="sticky-action"><button class="button danger" id="confirmCashOut"><span class="material-symbols-rounded">payments</span> Disburse Cash</button></div>
+      <div class="sticky-action"><button class="button danger" type="button" id="confirmCashOut">${icon("payments")} Disburse Cash</button></div>
     </div>`;
 }
 
@@ -217,7 +241,7 @@ function ledgerView() {
   return `
     <div class="page view-enter">
       <div class="ledger-toolbar">
-        <button class="button" id="reportDateButton"><span class="material-symbols-rounded">calendar_today</span> ${formatReportRange(state.ledgerFrom, state.ledgerTo)}</button>
+        <button class="button" type="button" id="reportDateButton">${icon("calendar_today")} ${formatReportRange(state.ledgerFrom, state.ledgerTo)}</button>
         <select class="sort-select" id="ledgerRail" aria-label="Filter by rail">
           <option value="all">All rails</option>
           <option>GCash</option><option>Maya</option><option>GrabPay</option><option>ShopeePay</option><option>GoTyme</option><option>MariBank</option><option>Coins.ph</option>
@@ -228,19 +252,19 @@ function ledgerView() {
           <option value="highest">Highest amount</option>
           <option value="lowest">Lowest amount</option>
         </select>
-        <button class="button" id="exportButton"><span class="material-symbols-rounded">download</span> Export</button>
+        <button class="button" type="button" id="exportButton">${icon("download")} Export</button>
       </div>
       <div class="ledger-totals card">
         <div class="ledger-total"><span>Cash-In</span><strong id="reportCashIn">₱0.00</strong></div>
         <div class="ledger-total"><span>Cash-Out</span><strong id="reportCashOut">₱0.00</strong></div>
         <div class="ledger-total highlight"><span>Fees</span><strong id="reportFees">₱0.00</strong></div>
       </div>
-      <div class="report-caption" id="reportCaption">Loading report…</div>
-      <div class="ledger-search"><span class="material-symbols-rounded">search</span><input id="ledgerSearch" placeholder="Search customer or reference..."></div>
-      <div class="chip-row" id="ledgerFilters">
-        <button class="chip ${state.ledgerFilter === "all" ? "active" : ""}" data-filter="all">All (0)</button>
-        <button class="chip ${state.ledgerFilter === "in" ? "active" : ""}" data-filter="in">Cash-In (0)</button>
-        <button class="chip ${state.ledgerFilter === "out" ? "active" : ""}" data-filter="out">Cash-Out (0)</button>
+      <div class="report-caption" id="reportCaption" aria-live="polite">Loading report…</div>
+      <div class="ledger-search">${icon("search")}<input id="ledgerSearch" type="search" aria-label="Search customer or reference" placeholder="Search customer or reference..."></div>
+      <div class="chip-row" id="ledgerFilters" role="group" aria-label="Filter transactions by type">
+        <button class="chip ${state.ledgerFilter === "all" ? "active" : ""}" type="button" data-filter="all" aria-pressed="${state.ledgerFilter === "all"}">All (0)</button>
+        <button class="chip ${state.ledgerFilter === "in" ? "active" : ""}" type="button" data-filter="in" aria-pressed="${state.ledgerFilter === "in"}">Cash-In (0)</button>
+        <button class="chip ${state.ledgerFilter === "out" ? "active" : ""}" type="button" data-filter="out" aria-pressed="${state.ledgerFilter === "out"}">Cash-Out (0)</button>
       </div>
       <div class="transaction-list" id="transactionList">
         <div class="demo-login">Loading transactions…</div>
@@ -260,9 +284,12 @@ function formatReportRange(from, to) {
 }
 
 function transactionCard(txn) {
-  return `<article class="transaction-card card" data-type="${txn.type}" data-search="${txn.name} ${txn.mobile} ${txn.rail} ${txn.ref}" data-amount="${txn.amount}" data-time="${txn.time}">
-    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon"><span class="material-symbols-rounded">${txn.type === "in" ? "arrow_downward" : "arrow_upward"}</span></div><div><strong>${txn.rail} ${txn.type === "in" ? "Cash-In" : "Cash-Out"}</strong><p>${txn.type === "in" ? "To" : "From"}: ${txn.name} (${txn.mobile})</p></div></div><div class="transaction-meta"><strong>${txn.type === "in" ? "+" : "-"}${peso(txn.amount)}</strong><span>${txn.time} • Fee +₱${txn.fee}</span></div></div>
-    <div class="transaction-ref"><code>${txn.ref}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge">Success</span><button class="icon-button" style="width:28px;height:28px" data-print="${txn.ref}"><span class="material-symbols-rounded">print</span></button></div></div>
+  const typeLabel = txn.type === "in" ? "Cash-In" : "Cash-Out";
+  const directionLabel = txn.type === "in" ? "To" : "From";
+  const signedAmount = `${txn.type === "in" ? "+" : "-"}${peso(txn.amount)}`;
+  return `<article class="transaction-card card" data-type="${txn.type}" data-search="${escapeHtml(`${txn.name} ${txn.mobile} ${txn.rail} ${txn.ref}`)}" data-amount="${Number(txn.amount)}" data-time="${escapeHtml(txn.time)}">
+    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(txn.type === "in" ? "arrow_downward" : "arrow_upward")}</div><div><strong>${escapeHtml(txn.rail)} ${typeLabel}</strong><p>${directionLabel}: ${escapeHtml(txn.name)} (${escapeHtml(txn.mobile)})</p></div></div><div class="transaction-meta"><strong>${signedAmount}</strong><span>${escapeHtml(txn.time)} • Fee +${peso(txn.fee)}</span></div></div>
+    <div class="transaction-ref"><code>${escapeHtml(txn.ref)}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge">Success</span><button class="icon-button" style="width:36px;height:36px" data-print="${escapeHtml(txn.ref)}" aria-label="Print receipt">${icon("print")}</button></div></div>
   </article>`;
 }
 
@@ -272,9 +299,14 @@ function render(view = "dashboard") {
     : view === "cash-out" ? cashOutView()
     : ledgerView();
 
-  document.querySelectorAll(".nav-item").forEach(item => item.classList.toggle("active", item.dataset.view === view));
+  document.querySelectorAll(".nav-item").forEach(item => {
+    const active = item.dataset.view === view;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
   bindView(view);
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 function bindView(view) {
@@ -289,7 +321,7 @@ function bindView(view) {
       state.hideBalances = !state.hideBalances;
       loadAccountDashboard();
       eyeToggle.setAttribute("aria-label", state.hideBalances ? "Show balance" : "Hide balance");
-      eyeToggle.innerHTML = `<span class="material-symbols-rounded">${state.hideBalances ? "visibility_off" : "visibility"}</span>`;
+      eyeToggle.innerHTML = `${icon(state.hideBalances ? "visibility_off" : "visibility")}`;
     });
     document.getElementById("topUpButton")?.addEventListener("click", () => openTopUp());
     document.querySelectorAll('[data-action="topup"]').forEach(button => button.addEventListener("click", openTopUp));
@@ -312,7 +344,10 @@ async function loadAccountDashboard() {
     const response = await fetch("/api/dashboard");
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load account balances.");
-    const totalCents = data.rails.reduce((total, rail) => total + rail.balance_cents, 0);
+    const rails = Array.isArray(data.rails) ? data.rails : [];
+    const totals = data.totals || {};
+    const recentTransactions = Array.isArray(data.recentTransactions) ? data.recentTransactions : [];
+    const totalCents = rails.reduce((total, rail) => total + Number(rail.balance_cents || 0), 0);
     const total = state.hideBalances ? "₱•••,•••.••" : peso(totalCents / 100);
     ["dashboardFloat", "dashboardLiquidity", "dashboardAvailableCash", "cashInFloat", "cashInAvailable"]
       .forEach(id => {
@@ -320,16 +355,16 @@ async function loadAccountDashboard() {
         if (element) element.textContent = total;
       });
     const fees = document.getElementById("dashboardFees");
-    if (fees) fees.textContent = `+${peso(data.totals.fees_cents / 100)}`;
+    if (fees) fees.textContent = `+${peso((totals.fees_cents || 0) / 100)}`;
     const count = document.getElementById("dashboardTxnCount");
-    if (count) count.textContent = `${data.totals.transaction_count} transactions`;
-    data.rails.forEach(rail => {
+    if (count) count.textContent = `${totals.transaction_count || 0} transactions`;
+    rails.forEach(rail => {
       const card = document.querySelector(`[data-rail="${CSS.escape(rail.name)}"]`);
       const balance = card?.querySelector("[data-rail-balance]");
       if (balance) balance.textContent = state.hideBalances ? "₱•••,•••.••" : peso(rail.balance_cents / 100);
     });
     const alert = document.getElementById("lowFloatAlert");
-    const lowRail = data.rails.find(rail => rail.balance_cents < rail.limit_cents * 0.2);
+    const lowRail = rails.find(rail => rail.balance_cents < rail.limit_cents * 0.2);
     if (alert) {
       alert.hidden = !lowRail;
       if (lowRail) {
@@ -340,8 +375,8 @@ async function loadAccountDashboard() {
     }
     const recent = document.getElementById("recentLedgerList");
     if (recent) {
-      recent.innerHTML = data.recentTransactions.length
-        ? data.recentTransactions.map(row => feedItem(
+      recent.innerHTML = recentTransactions.length
+        ? recentTransactions.map(row => feedItem(
           row.type, row.customer_name, row.rail,
           `${row.created_at} • ${row.type === "in" ? "Cash In" : "Cash Out"}`,
           row.type === "in" ? row.amount_cents / 100 : -row.amount_cents / 100,
@@ -350,22 +385,32 @@ async function loadAccountDashboard() {
         : '<div class="demo-login">No transactions yet.</div>';
     }
   } catch (error) {
-    showToast(error.message || "Could not load account balances.");
+    showToast(navigator.onLine === false
+      ? "You are offline. Reconnect to refresh balances."
+      : (error.message || "Could not load account balances."));
   }
 }
 
 function bindCashIn() {
   enableHorizontalDrag();
   document.querySelectorAll("#railPicker .rail-chip").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#railPicker .rail-chip").forEach(item => item.classList.remove("selected"));
+    document.querySelectorAll("#railPicker .rail-chip").forEach(item => {
+      item.classList.remove("selected");
+      item.setAttribute("aria-pressed", "false");
+    });
     button.classList.add("selected");
+    button.setAttribute("aria-pressed", "true");
     state.selectedRail = button.dataset.rail;
     document.getElementById("selectedRailName").textContent = state.selectedRail;
   }));
   const amountInput = document.getElementById("cashInAmount");
   document.querySelectorAll("#cashInChips [data-amount]").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#cashInChips [data-amount]").forEach(item => item.classList.remove("active"));
+    document.querySelectorAll("#cashInChips [data-amount]").forEach(item => {
+      item.classList.remove("active");
+      item.setAttribute("aria-pressed", "false");
+    });
     button.classList.add("active");
+    button.setAttribute("aria-pressed", "true");
     state.cashInAmount = Number(button.dataset.amount);
     amountInput.value = state.cashInAmount.toLocaleString("en-PH");
     updateCashIn();
@@ -386,25 +431,46 @@ function updateCashIn() {
   document.getElementById("cashInTotal").textContent = peso(state.cashInAmount);
 }
 
-function confirmCashIn() {
+async function confirmCashIn() {
+  if (navigator.onLine === false) {
+    showToast("You are offline. Reconnect to confirm cash-in.");
+    return;
+  }
+  const mobile = document.getElementById("customerMobile")?.value.trim() || "";
+  if (mobile.length < 7) {
+    showToast("Enter a valid customer mobile number.");
+    return;
+  }
+  if (!Number.isFinite(state.cashInAmount) || state.cashInAmount <= 0) {
+    showToast("Enter a cash-in amount greater than zero.");
+    return;
+  }
+  const button = document.getElementById("confirmCashIn");
   const fee = state.cashInAmount <= 500 ? 5 : 10;
-  fetch("/api/transactions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "in",
-      rail: state.selectedRail,
-      customerName: "Customer",
-      mobile: document.getElementById("customerMobile")?.value || "0917-***-1930",
-      amount: state.cashInAmount,
-      fee
-    })
-  }).then(async response => {
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch("/api/transactions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "in",
+        rail: state.selectedRail,
+        customerName: "Customer",
+        mobile,
+        amount: state.cashInAmount,
+        fee
+      })
+    });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Transaction failed.");
-    openModal(`<div class="success-screen"><div class="success-icon"><span class="material-symbols-rounded">check</span></div><h3>Cash-In Confirmed</h3><p>${peso(state.cashInAmount)} will be credited to ${state.selectedRail}.</p><p><strong>${data.reference}</strong></p><button class="button primary" style="width:100%" id="doneCashIn">Done</button></div>`);
+    loadAccountDashboard();
+    openModal(`<div class="success-screen"><div class="success-icon">${icon("check")}</div><h3>Cash-In Confirmed</h3><p>${peso(state.cashInAmount)} will be credited to ${escapeHtml(state.selectedRail)}.</p><p><strong>${escapeHtml(data.reference)}</strong></p><button class="button primary" type="button" style="width:100%" id="doneCashIn">Done</button></div>`);
     document.getElementById("doneCashIn").addEventListener("click", closeModal);
-  }).catch(error => showToast(error.message));
+  } catch (error) {
+    showToast(error.message || "Transaction failed.");
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function bindCashOut() {
@@ -414,14 +480,22 @@ function bindCashOut() {
     showToast("SMS reference matched");
   });
   document.querySelectorAll("#outRailPicker .rail-chip").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#outRailPicker .rail-chip").forEach(item => item.classList.remove("selected"));
+    document.querySelectorAll("#outRailPicker .rail-chip").forEach(item => {
+      item.classList.remove("selected");
+      item.setAttribute("aria-pressed", "false");
+    });
     button.classList.add("selected");
+    button.setAttribute("aria-pressed", "true");
     state.selectedOutRail = button.dataset.rail;
   }));
   const amountInput = document.getElementById("cashOutAmount");
   document.querySelectorAll("[data-cashout]").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("[data-cashout]").forEach(item => item.classList.remove("active"));
+    document.querySelectorAll("[data-cashout]").forEach(item => {
+      item.classList.remove("active");
+      item.setAttribute("aria-pressed", "false");
+    });
     button.classList.add("active");
+    button.setAttribute("aria-pressed", "true");
     state.cashOutAmount = Number(button.dataset.cashout);
     amountInput.value = state.cashOutAmount.toLocaleString("en-PH");
     updateCashOut();
@@ -430,30 +504,53 @@ function bindCashOut() {
     state.cashOutAmount = Number(amountInput.value.replace(/[^\d]/g,"")) || 0;
     updateCashOut();
   });
-  document.getElementById("confirmCashOut")?.addEventListener("click", () => {
-    fetch("/api/transactions", {
+  document.getElementById("confirmCashOut")?.addEventListener("click", confirmCashOut);
+}
+
+async function confirmCashOut() {
+  if (navigator.onLine === false) {
+    showToast("You are offline. Reconnect to disburse cash.");
+    return;
+  }
+  const mobile = document.getElementById("cashOutMobile")?.value.trim() || "";
+  if (mobile.length < 7) {
+    showToast("Enter a valid customer mobile number.");
+    return;
+  }
+  if (!Number.isFinite(state.cashOutAmount) || state.cashOutAmount < 10) {
+    showToast("Enter a withdrawal amount of at least ₱10.00.");
+    return;
+  }
+  const button = document.getElementById("confirmCashOut");
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch("/api/transactions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         type: "out",
         rail: state.selectedOutRail,
         customerName: "Customer",
-        mobile: "+63 0917 555 0192",
+        mobile,
         amount: state.cashOutAmount,
         fee: 10
       })
-    }).then(async response => {
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Transaction failed.");
-      openModal(`<div class="success-screen"><div class="success-icon"><span class="material-symbols-rounded">payments</span></div><h3>Cash-Out Disbursed</h3><p>${peso(state.cashOutAmount - 10)} is ready for customer handover.</p><p><strong>${data.reference}</strong></p><button class="button primary" style="width:100%" id="doneCashOut">Done</button></div>`);
-      document.getElementById("doneCashOut").addEventListener("click", closeModal);
-    }).catch(error => showToast(error.message));
-  });
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Transaction failed.");
+    loadAccountDashboard();
+    openModal(`<div class="success-screen"><div class="success-icon">${icon("payments")}</div><h3>Cash-Out Disbursed</h3><p>${peso(Math.max(0, state.cashOutAmount - 10))} is ready for customer handover.</p><p><strong>${escapeHtml(data.reference)}</strong></p><button class="button primary" type="button" style="width:100%" id="doneCashOut">Done</button></div>`);
+    document.getElementById("doneCashOut").addEventListener("click", closeModal);
+  } catch (error) {
+    showToast(error.message || "Transaction failed.");
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function updateCashOut() {
   document.getElementById("outGross").textContent = peso(state.cashOutAmount);
-  document.getElementById("outCash").textContent = peso(state.cashOutAmount - 10);
+  document.getElementById("outCash").textContent = peso(Math.max(0, state.cashOutAmount - 10));
 }
 
 function bindLedger() {
@@ -470,11 +567,19 @@ function bindLedger() {
   search.addEventListener("input", filterLedger);
   document.querySelectorAll("#ledgerFilters [data-filter]").forEach(button => button.addEventListener("click", () => {
     state.ledgerFilter = button.dataset.filter;
-    document.querySelectorAll("#ledgerFilters [data-filter]").forEach(item => item.classList.remove("active"));
+    document.querySelectorAll("#ledgerFilters [data-filter]").forEach(item => {
+      item.classList.remove("active");
+      item.setAttribute("aria-pressed", "false");
+    });
     button.classList.add("active");
+    button.setAttribute("aria-pressed", "true");
     filterLedger();
   }));
   document.getElementById("exportButton")?.addEventListener("click", () => {
+    if (navigator.onLine === false) {
+      showToast("You are offline. Reconnect to export the ledger.");
+      return;
+    }
     const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, rail: state.ledgerRail });
     window.location.href = `/api/export?${params}`;
   });
@@ -488,12 +593,13 @@ async function refreshLedger() {
   try {
     const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, rail: state.ledgerRail });
     const response = await fetch(`/api/transactions?${params}`);
-    const rows = await response.json();
-    if (!response.ok) throw new Error(rows.error || "Could not load report.");
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "Could not load report.");
+    const rows = Array.isArray(payload) ? payload : [];
 
     const inRows = rows.filter(row => row.type === "in");
     const outRows = rows.filter(row => row.type === "out");
-    const sum = (items, key) => items.reduce((total, row) => total + row[key], 0) / 100;
+    const sum = (items, key) => items.reduce((total, row) => total + Number(row[key] || 0), 0) / 100;
     document.getElementById("reportCashIn").textContent = peso(sum(inRows, "amount_cents"));
     document.getElementById("reportCashOut").textContent = peso(sum(outRows, "amount_cents"));
     document.getElementById("reportFees").textContent = peso(sum(rows, "fee_cents"));
@@ -558,19 +664,20 @@ function openReceiptPreview(reference) {
   const title = card?.querySelector(".transaction-info strong")?.textContent || "Ledgerly Transaction";
   const amount = card?.querySelector(".transaction-meta strong")?.textContent || "";
   const details = card?.querySelector(".transaction-info p")?.textContent || "";
+  const safeReference = escapeHtml(reference);
 
   openModal(`
     <div class="receipt-preview">
       <div class="receipt-sheet">
         <div class="receipt-brand"><strong>Ledgerly</strong><span>Transaction Receipt</span></div>
-        <div class="receipt-line"><span>Reference</span><strong>${reference}</strong></div>
-        <div class="receipt-line"><span>Transaction</span><strong>${title}</strong></div>
-        <div class="receipt-line"><span>Details</span><strong>${details}</strong></div>
-        <div class="receipt-total"><span>Amount</span><strong>${amount}</strong></div>
+        <div class="receipt-line"><span>Reference</span><strong>${safeReference}</strong></div>
+        <div class="receipt-line"><span>Transaction</span><strong>${escapeHtml(title)}</strong></div>
+        <div class="receipt-line"><span>Details</span><strong>${escapeHtml(details)}</strong></div>
+        <div class="receipt-total"><span>Amount</span><strong>${escapeHtml(amount)}</strong></div>
       </div>
       <div class="sheet-actions">
-        <button class="button" id="closeReceipt"><span class="material-symbols-rounded">close</span> Close</button>
-        <button class="button primary" id="printReceipt"><span class="material-symbols-rounded">print</span> Print / Save PDF</button>
+        <button class="button" id="closeReceipt">${icon("close")} Close</button>
+        <button class="button primary" id="printReceipt">${icon("print")} Print / Save PDF</button>
       </div>
     </div>
   `);
@@ -578,7 +685,7 @@ function openReceiptPreview(reference) {
   bottomSheet.querySelector("#printReceipt").addEventListener("click", () => {
     const receipt = bottomSheet.querySelector(".receipt-sheet").outerHTML;
     const printWindow = window.open("", "_blank", "width=420,height=700");
-    printWindow.document.write(`<!doctype html><html><head><title>${reference}</title><style>body{font-family:Arial,sans-serif;padding:24px}.receipt-sheet{max-width:320px;margin:auto}.receipt-brand{text-align:center;border-bottom:1px dashed #333;padding-bottom:12px;margin-bottom:12px}.receipt-brand strong,.receipt-brand span{display:block}.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:12px}.receipt-total{border-top:1px dashed #333;padding-top:10px;font-size:16px}@media print{body{padding:0}}</style></head><body>${receipt}</body></html>`);
+    printWindow.document.write(`<!doctype html><html><head><title>${safeReference}</title><style>body{font-family:Arial,sans-serif;padding:24px}.receipt-sheet{max-width:320px;margin:auto}.receipt-brand{text-align:center;border-bottom:1px dashed #333;padding-bottom:12px;margin-bottom:12px}.receipt-brand strong,.receipt-brand span{display:block}.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:12px}.receipt-total{border-top:1px dashed #333;padding-top:10px;font-size:16px}@media print{body{padding:0}}</style></head><body>${receipt}</body></html>`);
     printWindow.document.close();
     printWindow.focus();
     printWindow.print();
@@ -603,10 +710,10 @@ function openGeneratedQr() {
     recipient: "Ledgerly Merchant"
   });
   openModal(`
-    <div class="sheet-header"><div><h3>${state.selectedRail} Payment QR</h3><span class="eyebrow">Customer scan to pay</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>${escapeHtml(state.selectedRail)} Payment QR</h3><span class="eyebrow">Customer scan to pay</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="qr-preview">
       <div id="generatedQr"></div>
-      <strong>${state.selectedRail}</strong>
+      <strong>${escapeHtml(state.selectedRail)}</strong>
       <span>${peso(state.cashInAmount)}</span>
     </div>
   `);
@@ -623,66 +730,113 @@ function openGeneratedQr() {
   }
 }
 
+async function setCashInRail(name) {
+  if (!name) return;
+  state.selectedRail = name;
+  document.querySelectorAll("#railPicker .rail-chip").forEach(chip => {
+    const selected = chip.dataset.rail === name;
+    chip.classList.toggle("selected", selected);
+    chip.setAttribute("aria-pressed", String(selected));
+  });
+  const label = document.getElementById("selectedRailName");
+  if (label) label.textContent = name;
+}
+
+function applyScannedQr(rawValue) {
+  let value;
+  try {
+    value = JSON.parse(rawValue);
+  } catch (_) {
+    return false;
+  }
+  if (!value || typeof value !== "object") return false;
+  if (value.rail) setCashInRail(String(value.rail));
+  if (value.amount) {
+    state.cashInAmount = Number(value.amount) || 0;
+    const input = document.getElementById("cashInAmount");
+    if (input) input.value = state.cashInAmount.toLocaleString("en-PH");
+    document.querySelectorAll("#cashInChips [data-amount]").forEach(chip => {
+      const active = Number(chip.dataset.amount) === state.cashInAmount;
+      chip.classList.toggle("active", active);
+      chip.setAttribute("aria-pressed", String(active));
+    });
+    updateCashIn();
+  }
+  return true;
+}
+
 async function openQrScanner() {
   openModal(`
-    <div class="sheet-header"><div><h3>Scan QR</h3><span class="eyebrow">Use phone camera</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Scan QR</h3><span class="eyebrow">Use phone camera</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="qr-scanner">
       <video id="qrVideo" autoplay playsinline muted></video>
       <div class="qr-frame"></div>
-      <p id="qrScanStatus">Opening camera...</p>
+      <p id="qrScanStatus" aria-live="polite">Opening camera...</p>
     </div>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", () => stopQrScanner());
 
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera is not available.");
+    if (!window.isSecureContext) throw new Error("Camera access requires HTTPS or localhost. Open Ledgerly securely to scan QR codes.");
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera is not available on this device.");
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" } },
       audio: false
     });
     state.qrStream = stream;
     const video = bottomSheet.querySelector("#qrVideo");
+    const status = bottomSheet.querySelector("#qrScanStatus");
     video.srcObject = stream;
     await video.play();
 
-    if (!("BarcodeDetector" in window)) {
-      bottomSheet.querySelector("#qrScanStatus").textContent = "Camera ready. Point at a Ledgerly QR.";
-      return;
-    }
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
     let running = true;
     state.qrScannerStop = () => { running = false; };
-    const scan = async () => {
-      if (!running) return;
-      try {
-        const codes = await detector.detect(video);
-        if (codes.length) {
-          bottomSheet.querySelector("#qrScanStatus").textContent = "QR detected";
-          try {
-            const value = JSON.parse(codes[0].rawValue);
-            if (value.rail) {
-              state.selectedRail = value.rail;
-              if (document.getElementById("selectedRailName")) {
-                document.getElementById("selectedRailName").textContent = value.rail;
-              }
-            }
-            if (value.amount) {
-              state.cashInAmount = Number(value.amount);
-              const input = document.getElementById("cashInAmount");
-              if (input) input.value = state.cashInAmount.toLocaleString("en-PH");
-              updateCashIn();
-            }
-          } catch (_) {}
-          stopQrScanner();
-          showToast("QR code scanned");
-          return;
-        }
-      } catch (_) {}
-      requestAnimationFrame(scan);
+    const finish = rawValue => {
+      const applied = applyScannedQr(rawValue);
+      status.textContent = applied ? "QR detected" : "QR code is not a Ledgerly code.";
+      if (!applied) return;
+      stopQrScanner();
+      showToast("QR code scanned");
     };
-    scan();
+
+    if ("BarcodeDetector" in window) {
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const scan = async () => {
+        if (!running) return;
+        try {
+          const codes = await detector.detect(video);
+          if (codes.length && running) return finish(codes[0].rawValue);
+        } catch (_) {}
+        requestAnimationFrame(scan);
+      };
+      scan();
+      return;
+    }
+
+    if (typeof window.jsQR === "function") {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      status.textContent = "Camera ready. Point at a Ledgerly QR.";
+      const scan = () => {
+        if (!running) return;
+        if (context && video.readyState >= 2 && video.videoWidth) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const image = context.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+          if (code?.data) return finish(code.data);
+        }
+        requestAnimationFrame(scan);
+      };
+      scan();
+      return;
+    }
+
+    status.textContent = "QR scanning is not supported by this browser.";
   } catch (error) {
-    bottomSheet.querySelector("#qrScanStatus").textContent = error.message || "Camera permission denied.";
+    const status = bottomSheet.querySelector("#qrScanStatus");
+    if (status) status.textContent = error.message || "Camera permission denied.";
   }
 }
 
@@ -695,13 +849,13 @@ function stopQrScanner() {
 
 function openTopUp() {
   openModal(`
-    <div class="sheet-header"><div><h3>Top-Up Merchant Float</h3><span class="eyebrow">ShopeePay • Low balance</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Top-Up Merchant Float</h3><span class="eyebrow">ShopeePay • Low balance</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="field" style="margin-bottom:12px"><label>Funding Source</label><div class="chip-row" id="fundingSources">
       <button class="chip active" data-funding-source="BPI"><strong>BPI</strong></button>
-    </div><div class="input-wrap" style="margin-top:8px"><span class="material-symbols-rounded">account_balance</span><strong id="fundingSourceName" style="font-size:12px">BPI Merchant Checking (*9941)</strong><span class="eyebrow" id="fundingSourceMode" style="margin-left:auto">Connected</span></div></div>
+    </div><div class="input-wrap" style="margin-top:8px">${icon("account_balance")}<strong id="fundingSourceName" style="font-size:12px">BPI Merchant Checking (*9941)</strong><span class="eyebrow" id="fundingSourceMode" style="margin-left:auto">Connected</span></div></div>
     <div class="field"><label>Top-Up Amount</label><div class="chip-row" id="topUpAmounts">${[5000,10000,20000].map((v,i) => `<button class="chip ${i === 1 ? "active" : ""}" data-topup-amount="${v}">${peso(v).replace(".00","")}</button>`).join("")}</div></div>
     <div class="summary-card card" style="margin:12px 0"><div class="summary-line"><span>Current Balance</span><strong>₱11,000.00</strong></div><div class="summary-line total"><span>After Top-Up</span><strong style="color:#006f66">₱21,000.00</strong></div></div>
-    <button class="button primary" style="width:100%" id="confirmTopUp"><span class="material-symbols-rounded">bolt</span> Load ₱10,000 Float</button>
+    <button class="button primary" style="width:100%" id="confirmTopUp">${icon("bolt")} Load ₱10,000 Float</button>
   `);
   let topUpAmount = 10000;
   bottomSheet.querySelectorAll("[data-funding-source]").forEach(button => button.addEventListener("click", () => {
@@ -723,7 +877,7 @@ function openTopUp() {
     button.classList.add("active");
     topUpAmount = Number(button.dataset.topupAmount);
     bottomSheet.querySelector(".summary-line.total strong").textContent = peso(11000 + topUpAmount);
-    bottomSheet.querySelector("#confirmTopUp").innerHTML = `<span class="material-symbols-rounded">bolt</span> Load ${peso(topUpAmount).replace(".00","")} Float`;
+    bottomSheet.querySelector("#confirmTopUp").innerHTML = `${icon("bolt")} Load ${peso(topUpAmount).replace(".00","")} Float`;
   }));
   enableHorizontalDrag();
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -775,11 +929,11 @@ function enableHorizontalDrag() {
 
 function openNotifications() {
   openModal(`
-    <div class="sheet-header"><div><h3>Notifications</h3><span class="eyebrow">3 recent updates</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Notifications</h3><span class="eyebrow">3 recent updates</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="ledger-preview">
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon" style="color:#d97706;background:#fff7ed"><span class="material-symbols-rounded">warning</span></div><div class="feed-main"><strong>ShopeePay float is low</strong><span>Current balance is ₱11,000.00</span></div></div></article>
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon"><span class="material-symbols-rounded">sync</span></div><div class="feed-main"><strong>Ledger synced</strong><span>All transactions are up to date</span></div></div></article>
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon"><span class="material-symbols-rounded">phone_iphone</span></div><div class="feed-main"><strong>Mobile POS ready</strong><span>Ledgerly is active on this device</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon" style="color:#d97706;background:#fff7ed">${icon("warning")}</div><div class="feed-main"><strong>ShopeePay float is low</strong><span>Current balance is ₱11,000.00</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("sync")}</div><div class="feed-main"><strong>Ledger synced</strong><span>All transactions are up to date</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("phone_iphone")}</div><div class="feed-main"><strong>Mobile POS ready</strong><span>Ledgerly is active on this device</span></div></div></article>
     </div>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -787,7 +941,7 @@ function openNotifications() {
 
 function openRailManager() {
   openModal(`
-    <div class="sheet-header"><div><h3>Manage Connected Rails</h3><span class="eyebrow">6 merchant accounts</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Manage Connected Rails</h3><span class="eyebrow">6 merchant accounts</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="ledger-preview">
       ${["GCash", "Maya", "GrabPay", "ShopeePay", "GoTyme", "MariBank"].map(name => `<article class="feed-card"><div class="feed-left"><div class="rail-logo">${name === "GoTyme" ? "GT" : name === "MariBank" ? "MB" : name[0]}</div><div class="feed-main"><strong>${name}</strong><span>${name === "GoTyme" || name === "MariBank" ? "Demo account • registration pending" : "Connected • instant settlement"}</span></div></div><button class="button small" data-manage-rail="${name}">Manage</button></article>`).join("")}
     </div>
@@ -798,11 +952,11 @@ function openRailManager() {
 
 function openRailTransfer(name) {
   openModal(`
-    <div class="sheet-header"><div><h3>${name} Rail</h3><span class="eyebrow">Float transfer</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>${name} Rail</h3><span class="eyebrow">Float transfer</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     ${name === "GoTyme" || name === "MariBank" ? `<div class="demo-login" style="margin-bottom:12px"><strong>Demo account</strong><br>${name} live bank registration requires provider credentials and approval.</div>` : ""}
     <div class="field"><label>Transfer Amount</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="railTransferAmount" inputmode="numeric" value="5,000"></div></div>
-    <div class="field" style="margin-top:12px"><label>Destination</label><div class="input-wrap"><span class="material-symbols-rounded">account_balance</span><strong style="font-size:12px">BPI Merchant Checking (*9941)</strong></div></div>
-    <button class="button primary" style="width:100%;margin-top:14px" id="confirmRailTransfer"><span class="material-symbols-rounded">swap_horiz</span> Confirm Transfer</button>
+    <div class="field" style="margin-top:12px"><label>Destination</label><div class="input-wrap">${icon("account_balance")}<strong style="font-size:12px">BPI Merchant Checking (*9941)</strong></div></div>
+    <button class="button primary" style="width:100%;margin-top:14px" id="confirmRailTransfer">${icon("swap_horiz")} Confirm Transfer</button>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   bottomSheet.querySelector("#confirmRailTransfer").addEventListener("click", () => {
@@ -813,12 +967,12 @@ function openRailTransfer(name) {
 
 function openDateSelector() {
   openModal(`
-    <div class="sheet-header"><div><h3>Report Date Range</h3><span class="eyebrow">Choose the period to report</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Report Date Range</h3><span class="eyebrow">Choose the period to report</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="date-range-fields">
       <div class="field"><label for="reportFromDate">From date</label><input class="bank-select" id="reportFromDate" type="date" value="${state.ledgerFrom}" required></div>
       <div class="field"><label for="reportToDate">To date</label><input class="bank-select" id="reportToDate" type="date" value="${state.ledgerTo}" required></div>
     </div>
-    <button class="button primary" style="width:100%;margin-top:14px" id="applyReportDate"><span class="material-symbols-rounded">assessment</span> Show Report</button>
+    <button class="button primary" style="width:100%;margin-top:14px" id="applyReportDate">${icon("assessment")} Show Report</button>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   bottomSheet.querySelector("#applyReportDate").addEventListener("click", () => {
@@ -835,7 +989,7 @@ function openDateSelector() {
     state.ledgerFrom = from;
     state.ledgerTo = to;
     const dateButton = document.getElementById("reportDateButton");
-    if (dateButton) dateButton.innerHTML = `<span class="material-symbols-rounded">calendar_today</span> ${formatReportRange(from, to)}`;
+    if (dateButton) dateButton.innerHTML = `${icon("calendar_today")} ${formatReportRange(from, to)}`;
     closeModal();
     refreshLedger();
   });
@@ -846,10 +1000,10 @@ function loginView() {
     <div class="login-brand"><div class="brand-mark">L</div><h1>Ledgerly</h1></div>
     <form class="login-card card" id="loginForm">
       <h2>Sign in to Ledgerly</h2>
-      <div class="field"><label for="loginEmail">Email address</label><div class="input-wrap"><span class="material-symbols-rounded">mail</span><input id="loginEmail" type="email" autocomplete="username" required></div></div>
-      <div class="field"><label for="loginPassword">Password</label><div class="input-wrap"><span class="material-symbols-rounded">lock</span><input id="loginPassword" type="password" autocomplete="current-password" required></div></div>
+      <div class="field"><label for="loginEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="loginEmail" type="email" autocomplete="username" required></div></div>
+      <div class="field"><label for="loginPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="loginPassword" type="password" autocomplete="current-password" required></div></div>
       <p class="login-error" id="loginError"></p>
-      <button class="button primary" type="submit" id="loginButton"><span class="material-symbols-rounded">login</span> Sign in</button>
+      <button class="button primary" type="submit" id="loginButton">${icon("login")} Sign in</button>
       <button class="text-button auth-switch" type="button" id="createAccountButton">Create a new account</button>
     </form>
   </div>`;
@@ -876,7 +1030,7 @@ function showLogin() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Sign in failed.");
       if (data.verificationRequired) {
-        showSignInVerification(data.email, data.phoneMasked);
+        showSignInVerification(data.email, document.getElementById("loginPassword").value);
         return;
       }
       openAuthenticatedApp(data);
@@ -902,14 +1056,14 @@ function showRegistration() {
     <div class="login-brand"><div class="brand-mark">L</div><h1>Ledgerly</h1></div>
     <form class="login-card card" id="registrationForm">
       <h2>Create your account</h2>
-      <p class="auth-help">We’ll verify your mobile number by SMS before creating your account.</p>
-      <div class="field"><label for="registerName">Full name</label><div class="input-wrap"><span class="material-symbols-rounded">person</span><input id="registerName" autocomplete="name" maxlength="80" required></div></div>
-      <div class="field"><label for="registerEmail">Email address</label><div class="input-wrap"><span class="material-symbols-rounded">mail</span><input id="registerEmail" type="email" autocomplete="email" required></div></div>
-      <div class="field"><label for="registerPhone">Mobile number</label><div class="input-wrap"><span class="material-symbols-rounded">phone_iphone</span><input id="registerPhone" type="tel" autocomplete="tel" placeholder="09xx xxx xxxx or +63…" required></div></div>
-      <div class="field"><label for="registerPassword">Password</label><div class="input-wrap"><span class="material-symbols-rounded">lock</span><input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. Passwords cannot be viewed later.</small></div>
-      <div class="field"><label for="registerConfirmPassword">Confirm password</label><div class="input-wrap"><span class="material-symbols-rounded">lock</span><input id="registerConfirmPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
+      <p class="auth-help">You’ll link a free authenticator app next. No SMS and no paid service is involved.</p>
+      <div class="field"><label for="registerName">Full name</label><div class="input-wrap">${icon("person")}<input id="registerName" autocomplete="name" maxlength="80" required></div></div>
+      <div class="field"><label for="registerEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="registerEmail" type="email" autocomplete="email" required></div></div>
+      <div class="field"><label for="registerPhone">Mobile number (optional)</label><div class="input-wrap">${icon("phone_iphone")}<input id="registerPhone" type="tel" autocomplete="tel" placeholder="09xx xxx xxxx or +63…"></div></div>
+      <div class="field"><label for="registerPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. Passwords cannot be viewed later.</small></div>
+      <div class="field"><label for="registerConfirmPassword">Confirm password</label><div class="input-wrap">${icon("lock")}<input id="registerConfirmPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
       <p class="login-error" id="registerError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="registerButton"><span class="material-symbols-rounded">sms</span> Send verification code</button>
+      <button class="button primary" type="submit" id="registerButton">${icon("qr_code_2")} Continue to authenticator setup</button>
       <button class="text-button auth-switch" type="button" id="backToLogin">Already have an account? Sign in</button>
     </form>
   </div>`;
@@ -939,7 +1093,7 @@ function showRegistration() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start account registration.");
       state.pendingSignupEmail = document.getElementById("registerEmail").value.trim().toLowerCase();
-      showPhoneVerification(data.phoneMasked);
+      showTotpEnrollment(data.secret, data.otpauthUri);
     } catch (registrationError) {
       error.textContent = registrationError.message;
     } finally {
@@ -948,36 +1102,51 @@ function showRegistration() {
   });
 }
 
-function showPhoneVerification(phoneMasked) {
+function showTotpEnrollment(secret, uri) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
-    <div class="login-brand"><div class="brand-mark">L</div><h1>Verify your phone</h1></div>
-    <form class="login-card card" id="phoneVerificationForm">
-      <p class="auth-help">Enter the 6-digit code sent by SMS to <strong>${escapeHtml(phoneMasked || "your phone")}</strong>. The code expires after 10 minutes.</p>
-      <div class="field"><label for="verificationCode">SMS verification code</label><div class="input-wrap"><span class="material-symbols-rounded">password</span><input id="verificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
-      <p class="login-error" id="verificationError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="verifyPhoneButton"><span class="material-symbols-rounded">verified_user</span> Verify and create account</button>
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Set up your code</h1></div>
+    <form class="login-card card" id="enrollmentForm">
+      <p class="auth-help">Scan this with Google Authenticator, Authy, Microsoft Authenticator, or any TOTP app, then enter the 6-digit code it shows.</p>
+      <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
+      <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong id="totpSecret">${escapeHtml(secret)}</strong></div>
+      <div class="field"><label for="enrollmentCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="enrollmentCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
+      <p class="login-error" id="enrollmentError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="enrollmentButton">${icon("verified_user")} Verify and create account</button>
       <button class="text-button auth-switch" type="button" id="restartRegistration">Back to registration</button>
     </form>
   </div>`;
+  const qrContainer = document.getElementById("totpQr");
+  if (qrContainer && window.QRCode && uri) {
+    try {
+      new window.QRCode(qrContainer, {
+        text: uri,
+        width: 168,
+        height: 168,
+        correctLevel: window.QRCode.CorrectLevel.M
+      });
+    } catch (qrError) {
+      console.error("QR render failed", qrError);
+    }
+  }
   document.getElementById("restartRegistration").addEventListener("click", showRegistration);
-  document.getElementById("phoneVerificationForm").addEventListener("submit", async event => {
+  document.getElementById("enrollmentForm").addEventListener("submit", async event => {
     event.preventDefault();
-    const button = document.getElementById("verifyPhoneButton");
-    const error = document.getElementById("verificationError");
+    const button = document.getElementById("enrollmentButton");
+    const error = document.getElementById("enrollmentError");
     button.disabled = true;
     error.textContent = "";
     try {
-      const response = await fetch("/api/auth/verify-phone", {
+      const response = await fetch("/api/auth/register/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: state.pendingSignupEmail,
-          code: document.getElementById("verificationCode").value
+          code: document.getElementById("enrollmentCode").value
         })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Phone verification failed.");
+      if (!response.ok) throw new Error(data.error || "Could not confirm the authenticator setup.");
       state.pendingSignupEmail = "";
       openAuthenticatedApp(data);
     } catch (verificationError) {
@@ -988,15 +1157,15 @@ function showPhoneVerification(phoneMasked) {
   });
 }
 
-function showSignInVerification(email, phoneMasked) {
+function showSignInVerification(email, password) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
     <div class="login-brand"><div class="brand-mark">L</div><h1>Confirm it’s you</h1></div>
     <form class="login-card card" id="loginVerificationForm">
-      <p class="auth-help">Enter the 6-digit sign-in code sent to ${escapeHtml(phoneMasked || "your verified phone")}.</p>
-      <div class="field"><label for="loginVerificationCode">SMS verification code</label><div class="input-wrap"><span class="material-symbols-rounded">password</span><input id="loginVerificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
+      <p class="auth-help">Enter the current 6-digit code from the authenticator app you set up for <strong>${escapeHtml(email)}</strong>.</p>
+      <div class="field"><label for="loginVerificationCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="loginVerificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
       <p class="login-error" id="loginVerificationError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="completeLoginButton"><span class="material-symbols-rounded">verified_user</span> Verify and sign in</button>
+      <button class="button primary" type="submit" id="completeLoginButton">${icon("verified_user")} Verify and sign in</button>
       <button class="text-button auth-switch" type="button" id="cancelLoginVerification">Back to sign in</button>
     </form>
   </div>`;
@@ -1011,7 +1180,7 @@ function showSignInVerification(email, phoneMasked) {
       const response = await fetch("/api/auth/login/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code: document.getElementById("loginVerificationCode").value })
+        body: JSON.stringify({ email, password, code: document.getElementById("loginVerificationCode").value })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Sign-in verification failed.");
@@ -1037,15 +1206,15 @@ async function openAccountCenter() {
 
   const accountRows = accounts.length ? accounts.map(account => `
     <article class="bank-account-row">
-      <div class="bank-account-icon"><span class="material-symbols-rounded">account_balance</span></div>
+      <div class="bank-account-icon">${icon("account_balance")}</div>
       <div class="bank-account-main">
         <div class="bank-account-name">${escapeHtml(account.bank_name)} <span class="eyebrow">${account.is_default ? "Default" : ""}</span></div>
         <span>${escapeHtml(account.account_name)} • ${escapeHtml(account.account_number_masked)}</span>
         <span class="bank-status ${account.status === "verified" ? "verified" : ""}">${account.status}</span>
       </div>
       <div class="bank-account-actions">
-        ${account.is_default ? "" : `<button class="icon-button" data-bank-default="${account.id}" aria-label="Set as default"><span class="material-symbols-rounded">check_circle</span></button>`}
-        <button class="icon-button" data-bank-remove="${account.id}" aria-label="Remove bank account"><span class="material-symbols-rounded">delete</span></button>
+        ${account.is_default ? "" : `<button class="icon-button" data-bank-default="${account.id}" aria-label="Set as default">${icon("check_circle")}</button>`}
+        <button class="icon-button" data-bank-remove="${account.id}" aria-label="Remove bank account">${icon("delete")}</button>
       </div>
     </article>
   `).join("") : '<div class="demo-login">No bank accounts bound yet.</div>';
@@ -1053,25 +1222,26 @@ async function openAccountCenter() {
   openModal(`
     <div class="sheet-header">
       <div><h3>Profile & Security</h3><span class="eyebrow">${escapeHtml(state.user?.name || "Cashier")}</span></div>
-      <button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button>
+      <button class="sheet-close" data-close>${icon("close")}</button>
     </div>
     <div class="account-profile">
       <div class="avatar" style="width:48px;height:48px">${escapeHtml((state.user?.name || "M").charAt(0))}</div>
       <div><strong>${escapeHtml(state.user?.name || "Cashier")}</strong><span>${escapeHtml(state.user?.email || "")}</span><span>${escapeHtml(state.user?.phoneMasked || "No phone on file")}</span></div>
     </div>
-    <div class="security-status ${state.user?.phoneVerified ? "verified" : ""}">
-      <span class="material-symbols-rounded">${state.user?.phoneVerified ? "verified_user" : "pending"}</span>
-      <span>${state.user?.phoneVerified ? "Mobile number verified" : "Mobile number not verified"}</span>
+    <div class="security-status ${state.user?.twoFactorEnabled ? "verified" : ""}">
+      ${icon(state.user?.twoFactorEnabled ? "verified_user" : "pending")}
+      <span>${state.user?.twoFactorEnabled ? "Authenticator app enabled" : "Authenticator app not set up"}</span>
     </div>
     <div class="account-security-actions">
-      <button class="button" id="editProfileButton"><span class="material-symbols-rounded">manage_accounts</span> Edit profile</button>
-      <button class="button" id="changePasswordButton"><span class="material-symbols-rounded">lock_reset</span> Change password</button>
+      <button class="button" id="editProfileButton">${icon("manage_accounts")} Edit profile</button>
+      <button class="button" id="changePasswordButton">${icon("lock_reset")} Change password</button>
     </div>
-    <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; SMS codes verify your phone and protect sign-ins.</p>
+    <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
+    <p class="auth-help app-version">Ledgerly ${APP_VERSION} · Cloudflare Workers</p>
     <div class="section-title" style="margin:14px 0 8px"><h3>Bound Bank Accounts</h3><button class="text-button" id="addBankAccount">+ Add Bank</button></div>
     <div class="bank-account-list">${accountLoadError ? `<div class="login-error">${escapeHtml(accountLoadError)}</div>` : accountRows}</div>
-    <button class="button" style="width:100%;margin-top:14px" id="logoutAllButton"><span class="material-symbols-rounded">devices</span> Sign out all devices</button>
-    <button class="button" style="width:100%;margin-top:8px" id="logoutButton"><span class="material-symbols-rounded">logout</span> Sign out</button>
+    <button class="button" style="width:100%;margin-top:14px" id="logoutAllButton">${icon("devices")} Sign out all devices</button>
+    <button class="button" style="width:100%;margin-top:8px" id="logoutButton">${icon("logout")} Sign out</button>
   `);
 
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -1123,12 +1293,12 @@ async function openAccountCenter() {
 
 function openProfileEditor() {
   openModal(`
-    <div class="sheet-header"><div><h3>Edit Profile</h3><span class="eyebrow">Personal account details</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Edit Profile</h3><span class="eyebrow">Personal account details</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <form id="profileForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
-      <div class="field"><label for="profileName">Full name</label><div class="input-wrap"><span class="material-symbols-rounded">person</span><input id="profileName" autocomplete="name" maxlength="80" value="${escapeHtml(state.user?.name || "")}" required></div></div>
-      <div class="field"><label>Email address (sign-in ID)</label><div class="input-wrap"><span class="material-symbols-rounded">mail</span><input value="${escapeHtml(state.user?.email || "")}" disabled></div></div>
+      <div class="field"><label for="profileName">Full name</label><div class="input-wrap">${icon("person")}<input id="profileName" autocomplete="name" maxlength="80" value="${escapeHtml(state.user?.name || "")}" required></div></div>
+      <div class="field"><label>Email address (sign-in ID)</label><div class="input-wrap">${icon("mail")}<input value="${escapeHtml(state.user?.email || "")}" disabled></div></div>
       <p class="login-error" id="profileError" aria-live="polite"></p>
-      <button class="button primary" type="submit"><span class="material-symbols-rounded">save</span> Save profile</button>
+      <button class="button primary" type="submit">${icon("save")} Save profile</button>
     </form>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -1154,13 +1324,13 @@ function openProfileEditor() {
 
 function openPasswordChange() {
   openModal(`
-    <div class="sheet-header"><div><h3>Change Password</h3><span class="eyebrow">Protect your account</span></div><button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button></div>
+    <div class="sheet-header"><div><h3>Change Password</h3><span class="eyebrow">Protect your account</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <form id="passwordForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
-      <div class="field"><label for="currentPassword">Current password</label><div class="input-wrap"><span class="material-symbols-rounded">lock</span><input id="currentPassword" type="password" autocomplete="current-password" required></div></div>
-      <div class="field"><label for="newPassword">New password</label><div class="input-wrap"><span class="material-symbols-rounded">lock_reset</span><input id="newPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. You’ll stay signed in here; other sessions will be revoked.</small></div>
-      <div class="field"><label for="confirmNewPassword">Confirm new password</label><div class="input-wrap"><span class="material-symbols-rounded">lock</span><input id="confirmNewPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
+      <div class="field"><label for="currentPassword">Current password</label><div class="input-wrap">${icon("lock")}<input id="currentPassword" type="password" autocomplete="current-password" required></div></div>
+      <div class="field"><label for="newPassword">New password</label><div class="input-wrap">${icon("lock_reset")}<input id="newPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. You’ll stay signed in here; other sessions will be revoked.</small></div>
+      <div class="field"><label for="confirmNewPassword">Confirm new password</label><div class="input-wrap">${icon("lock")}<input id="confirmNewPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
       <p class="login-error" id="passwordError" aria-live="polite"></p>
-      <button class="button primary" type="submit"><span class="material-symbols-rounded">verified_user</span> Update password</button>
+      <button class="button primary" type="submit">${icon("verified_user")} Update password</button>
     </form>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -1195,7 +1365,7 @@ function openAddBankAccount() {
   openModal(`
     <div class="sheet-header">
       <div><h3>Bind Bank Account</h3><span class="eyebrow">Account setup</span></div>
-      <button class="sheet-close" data-close><span class="material-symbols-rounded">close</span></button>
+      <button class="sheet-close" data-close>${icon("close")}</button>
     </div>
     <form id="bankAccountForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
       <div class="field"><label>Bank</label><select class="bank-select" id="bankName" required>
@@ -1206,7 +1376,7 @@ function openAddBankAccount() {
       <div class="field"><label>Account Number</label><div class="input-wrap"><input id="bankAccountNumber" inputmode="numeric" autocomplete="off" placeholder="Enter account number" required></div></div>
       <div class="field"><label>Account Type</label><select class="bank-select" id="bankAccountType"><option>Checking</option><option>Merchant Checking</option><option>Savings</option></select></div>
       <div class="demo-login">Demo binding is stored locally. Live funds and ownership verification require an approved bank or Open Finance integration.</div>
-      <button class="button primary" type="submit"><span class="material-symbols-rounded">link</span> Bind Account</button>
+      <button class="button primary" type="submit">${icon("link")} Bind Account</button>
     </form>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -1251,6 +1421,28 @@ function bindShell() {
 }
 
 modalBackdrop.addEventListener("click", event => { if (event.target === modalBackdrop) closeModal(); });
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !modalBackdrop.hidden) {
+    event.preventDefault();
+    closeModal();
+    return;
+  }
+  if (event.key !== "Tab" || modalBackdrop.hidden) return;
+  const focusable = bottomSheet.querySelectorAll(
+    'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+  );
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
 
 let deferredInstallPrompt = null;
 const installButton = document.getElementById("installButton");
