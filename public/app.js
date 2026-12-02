@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.6.0";
 
 const state = {
   cashInAmount: 5000,
@@ -110,7 +110,7 @@ function dashboardView() {
       </section>
 
       <section class="security-strip" id="securityStrip">
-        <div class="security-strip-icon">${icon("verified_user")}</div>
+        <div class="security-strip-icon" id="securityStripIcon">${icon("verified_user")}</div>
         <div class="security-strip-copy"><strong>Sign-in protection</strong><span id="securityStripText">Checking your security settings…</span></div>
         <button class="text-button" id="securityStripButton">Manage ›</button>
       </section>
@@ -347,22 +347,32 @@ function bindView(view) {
   if (view === "ledger") bindLedger();
 }
 
-async function loadSecurityStatus() {
+function paintSecurityStrip(level, message) {
+  const strip = document.getElementById("securityStrip");
+  if (!strip) return;
+  strip.classList.remove("ok", "warn", "critical");
+  strip.classList.add(level);
+  const iconElement = document.getElementById("securityStripIcon");
+  if (iconElement) iconElement.innerHTML = icon(level === "ok" ? "verified_user" : "warning");
   const text = document.getElementById("securityStripText");
-  if (!text) return;
+  if (text) text.textContent = message;
+}
+
+async function loadSecurityStatus() {
+  if (!document.getElementById("securityStripText")) return;
   if (!state.user?.twoFactorEnabled) {
-    text.textContent = "No authenticator app set up";
+    paintSecurityStrip("warn", "No authenticator app set up");
     return;
   }
   try {
     const response = await fetch("/api/me/recovery-codes");
     const data = response.ok ? await response.json() : null;
     const remaining = data && typeof data.recoveryCodesRemaining === "number" ? data.recoveryCodesRemaining : null;
-    text.textContent = remaining === null
-      ? "Authenticator on"
-      : `Authenticator on · ${remaining} code${remaining === 1 ? "" : "s"} left`;
+    if (remaining === null) return paintSecurityStrip("ok", "Authenticator on");
+    if (remaining === 0) return paintSecurityStrip("critical", "No backup codes left · regenerate");
+    paintSecurityStrip(remaining <= 2 ? "warn" : "ok", `Authenticator on · ${remaining} code${remaining === 1 ? "" : "s"} left`);
   } catch {
-    text.textContent = "Authenticator on";
+    paintSecurityStrip("ok", "Authenticator on");
   }
 }
 

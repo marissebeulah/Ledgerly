@@ -53,7 +53,9 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.5.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.6.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+
+After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
 ## Rolling back a bad deploy
 
@@ -124,7 +126,7 @@ npx wrangler d1 execute ledgerly --remote \
 
 Then register the same email again to re-enroll a new authenticator. Deleting the account's rows also works, at the cost of its transaction history.
 
-The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
+The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; it turns amber at two codes or fewer and red at zero. **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
 
 Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
 

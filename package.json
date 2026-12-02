@@ -1,6 +1,6 @@
 {
   "name": "ledgerly",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "private": true,
   "description": "Mobile-first merchant wallet operations system",
   "type": "module",
@@ -13,7 +13,8 @@
     "db:migrate": "wrangler d1 migrations apply ledgerly --remote",
     "db:seed:local": "wrangler d1 execute ledgerly --local --file=./seed/demo.sql",
     "db:seed": "wrangler d1 execute ledgerly --remote --file=./seed/demo.sql",
-    "db:export": "node scripts/export-d1.mjs"
+    "db:export": "node scripts/export-d1.mjs",
+    "smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "hono": "^4.13.23"
