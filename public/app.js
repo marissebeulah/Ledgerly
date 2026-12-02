@@ -1279,7 +1279,9 @@ async function openAccountCenter() {
     <div class="account-security-actions">
       <button class="button" id="editProfileButton">${icon("manage_accounts")} Edit profile</button>
       <button class="button" id="changePasswordButton">${icon("lock_reset")} Change password</button>
+      <button class="button" id="recoveryCodesButton" style="grid-column:1/-1">${icon("verified_user")} Backup recovery codes</button>
     </div>
+    <div id="recoveryCodesPanel"></div>
     <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
     <p class="auth-help app-version">Ledgerly ${APP_VERSION} · Cloudflare Workers</p>
     <div class="section-title" style="margin:14px 0 8px"><h3>Bound Bank Accounts</h3><button class="text-button" id="addBankAccount">+ Add Bank</button></div>
@@ -1291,6 +1293,18 @@ async function openAccountCenter() {
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   bottomSheet.querySelector("#editProfileButton").addEventListener("click", openProfileEditor);
   bottomSheet.querySelector("#changePasswordButton").addEventListener("click", openPasswordChange);
+  bottomSheet.querySelector("#recoveryCodesButton").addEventListener("click", async () => {
+    const panel = document.getElementById("recoveryCodesPanel");
+    try {
+      const response = await fetch("/api/me/recovery-codes", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not create recovery codes.");
+      const codes = data.recoveryCodes || [];
+      panel.innerHTML = `<div class="recovery-panel"><strong>New backup recovery codes</strong><p>These replace any earlier codes. Save them now: they are not shown again.</p><ul class="recovery-codes">${codes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>`;
+    } catch (error) {
+      panel.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+    }
+  });
   bottomSheet.querySelector("#addBankAccount").addEventListener("click", openAddBankAccount);
   bottomSheet.querySelector("#logoutButton").addEventListener("click", async () => {
     try {

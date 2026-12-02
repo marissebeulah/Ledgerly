@@ -580,6 +580,21 @@ app.post("/api/me/profile", requireAuth, async c => {
   return c.json(publicUser(user));
 });
 
+app.post("/api/me/recovery-codes", requireAuth, async c => {
+  if (!allowRequest(`recovery-codes:${c.get("user").id}`, 5, 60 * 60 * 1000)) {
+    return c.json({ error: "Too many recovery code requests. Try again later." }, 429);
+  }
+  const user = await c.env.DB
+    .prepare("SELECT totp_enabled FROM users WHERE id = ?")
+    .bind(c.get("user").id)
+    .first();
+  if (!user || !user.totp_enabled) {
+    return c.json({ error: "Set up your authenticator app before creating recovery codes." }, 400);
+  }
+  const recoveryCodes = await replaceRecoveryCodes(c.env, c.get("user").id);
+  return c.json({ recoveryCodes });
+});
+
 app.post("/api/me/password", requireAuth, async c => {
   const body = await readBody(c);
   const currentPassword = String(body.currentPassword || "");

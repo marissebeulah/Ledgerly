@@ -109,7 +109,7 @@ This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in 
 
 Enrollment also issues eight one-time backup codes, shown once under the QR code. They are stored only as SHA-256 hashes, are case-insensitive, and each one stops working after a single use. On the sign-in code screen, **Use a recovery code instead** swaps the 6-digit field for a backup code, and the toast afterwards reports how many codes are left.
 
-Codes are only issued during enrollment, so treat that screen as the one chance to save them. Signing up again with the same email before confirming the code restarts enrollment and issues a fresh set.
+Codes are shown only once, so save them when they appear. If they are lost, **Backup recovery codes** in **Profile & Security** issues a fresh set and invalidates the old ones (limited to 5 requests per hour); signing up again with the same email before confirming enrollment also restarts setup with new codes.
 
 ### If everything is lost
 
