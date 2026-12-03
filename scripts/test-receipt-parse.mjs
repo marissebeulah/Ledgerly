@@ -88,6 +88,21 @@ Reference No.
 1234567890123
 Service Fee PHP 10.00`,
     expect: { amount: 1200, fee: 10, reference: "1234567890123", recipient: "Juan Dela Cruz", mobile: "09171234567" }
+  },
+  {
+    name: "Whitespace-separated reference on the same line",
+    text: `GCash
+You sent PHP 800.00
+Reference No. 123 456 789 0123`,
+    expect: { amount: 800, reference: "1234567890123" }
+  },
+  {
+    name: "Whitespace-separated reference after its label",
+    text: `GCash
+You sent PHP 1,500.00
+Reference No.
+123 456 789 0123`,
+    expect: { amount: 1500, reference: "1234567890123" }
   }
 ];
 

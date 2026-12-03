@@ -138,20 +138,43 @@
     return null;
   }
 
-  function pickReference(lines, rawText) {
-    for (const line of lines) {
-      const lower = line.toLowerCase();
-      if (!/\b(reference|ref\.?\s*(no|number)?|transaction\s*(no|id)|trace\s*(no|number)?|control\s*(no|number)?)\b/.test(lower)) continue;
-      const tokens = line
+  function referenceDigitRuns(text) {
+    return (String(text || "").match(/\d+(?:[ \t]+\d+)*/g) || [])
+      .map(run => run.replace(/[ \t]+/g, ""))
+      .filter(run => run.length >= 6 && !/^09\d{9}$/.test(run) && !/^639\d{9}$/.test(run));
+  }
+
+  function preferredReference(runs) {
+    return runs.sort((a, b) => Number(b.length === 13) - Number(a.length === 13) || b.length - a.length)[0] || "";
+  }
+
+  function pickReference(lines) {
+    const labelPattern = /\b(reference|ref\.?\s*(no|number)?|transaction\s*(no|id)|trace\s*(no|number)?|control\s*(no|number)?)\b/i;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      const label = labelPattern.exec(line);
+      if (!label) continue;
+
+      const afterLabel = line.slice(label.index + label[0].length);
+      const labelledRuns = referenceDigitRuns(afterLabel);
+      if (labelledRuns.length) return preferredReference(labelledRuns);
+
+      const nextLineRuns = referenceDigitRuns(lines[index + 1]);
+      if (nextLineRuns.length) return preferredReference(nextLineRuns);
+
+      const tokens = afterLabel
         .replace(/[^A-Za-z0-9]/g, " ")
         .split(/\s+/)
         .filter(token => token.length >= 6 && /\d/.test(token));
       if (tokens.length) return tokens.sort((a, b) => b.length - a.length)[0];
     }
-    // Fall back to a long digit run that is not a mobile number.
-    const runs = rawText.match(/\b\d{10,20}\b/g) || [];
-    const reference = runs.find(run => !/^09\d{9}$/.test(run) && !/^639\d{9}$/.test(run));
-    return reference || "";
+
+    // Fall back to a long digit group that is not a mobile number.
+    for (const line of lines) {
+      const runs = referenceDigitRuns(line).filter(run => run.length >= 10 && run.length <= 20);
+      if (runs.length) return preferredReference(runs);
+    }
+    return "";
   }
 
   function normalizeMobile(value) {
@@ -238,7 +261,7 @@
     return {
       amount,
       fee,
-      reference: pickReference(lines, raw),
+      reference: pickReference(lines),
       recipient: pickRecipient(lines),
       mobile: pickMobile(lines),
       date: pickDate(lines),
