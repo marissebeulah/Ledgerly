@@ -3,14 +3,10 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.6.0";
+const APP_VERSION = "2.11.1";
 
 const state = {
-  cashInAmount: 5000,
-  cashOutAmount: 10000,
-  selectedRail: "GCash",
   ledgerFilter: "all",
-  selectedOutRail: "GCash",
   ledgerSort: "newest",
   ledgerFrom: (() => {
     const now = new Date();
@@ -20,10 +16,14 @@ const state = {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   })(),
-  ledgerRail: "all",
   hideBalances: false,
   pendingSignupEmail: "",
-  user: null
+  user: null,
+  wallet: null,
+  sheetCleanup: null,
+  pendingShare: null,
+  syncLeftForGcash: false,
+  receiptPreviewUrl: ""
 };
 
 function peso(value) {
@@ -55,6 +55,8 @@ function openModal(html) {
 }
 
 function closeModal() {
+  if (state.sheetCleanup) state.sheetCleanup();
+  state.sheetCleanup = null;
   if (state.qrScannerStop) state.qrScannerStop();
   if (state.qrStream) state.qrStream.getTracks().forEach(track => track.stop());
   state.qrScannerStop = null;
@@ -72,27 +74,31 @@ function closeModal() {
 function dashboardView() {
   return `
     <div class="page view-enter">
-      <section class="liquidity-banner">
-        <div class="liquidity-left">
-          <div class="liquidity-icon">${icon("account_balance_wallet")}</div>
-          <div><p class="liquidity-label">Combined Total Liquidity</p><p class="liquidity-value" id="dashboardLiquidity">₱0.00</p></div>
+      <section class="wallet-hero">
+        <div class="hero-card wallet-hero-card">
+          <div class="hero-row">
+            <div class="hero-label">GCash Wallet Balance</div>
+            <div class="wallet-badge"><span class="rail-logo">G</span> GCash</div>
+          </div>
+          <div class="hero-amount"><strong id="dashboardWalletBalance">₱0.00</strong><span>PHP</span><button class="eye-button" id="eyeToggle" aria-label="Hide balance">${icon("visibility")}</button></div>
+          <div class="hero-foot"><div id="walletIdentity">Set up your wallet</div><div class="synced" id="walletSyncedAt">Balance not synced</div></div>
         </div>
-        <div class="balanced-pill"><i></i> Balanced</div>
+        <button class="wallet-qr-tile" type="button" id="showWalletQrButton" aria-label="Show my GCash QR">
+          <div class="wallet-qr-image" id="dashboardQr">${icon("qr_code_2")}</div>
+          <span>Show QR</span>
+        </button>
       </section>
 
-      <section class="hero-card">
-        <div class="hero-row">
-          <div class="hero-label">Total E-Wallet Float</div>
-          <div class="hero-badge">Demo wallet</div>
-        </div>
-        <div class="hero-amount"><strong id="dashboardFloat">₱0.00</strong><span>PHP</span><button class="eye-button" id="eyeToggle" aria-label="Hide balance">${icon("visibility")}</button></div>
-        <div class="hero-foot"><div>${icon("hub")} 6 Linked Merchant Rails</div><div class="synced">Synced 2m ago</div></div>
+      <section class="wallet-actions">
+        <button class="button primary" type="button" id="syncBalanceButton">${icon("sync")} Sync balance</button>
+        <button class="button" type="button" id="editWalletButton">${icon("qr_code_2")} Wallet & QR</button>
+        <button class="button" type="button" id="editFeesButton" style="grid-column:1/-1">${icon("payments")} Service fees</button>
       </section>
 
       <section class="metrics">
         <article class="metric-card card">
-          <div class="metric-head"><span>Total Wallet Float</span><i class="status-dot"></i></div>
-          <div><strong id="dashboardAvailableCash">₱0.00</strong><div class="metric-foot">Across your linked rails</div></div>
+          <div class="metric-head"><span>Wallet Balance</span><i class="status-dot"></i></div>
+          <div><strong id="dashboardAvailableCash">₱0.00</strong><div class="metric-foot">As last synced from GCash</div></div>
         </article>
         <article class="metric-card card positive">
           <div class="metric-head"><span>Fees Earned</span><div class="commission">All time</div></div>
@@ -100,12 +106,12 @@ function dashboardView() {
         </article>
       </section>
 
-      <section class="alert-card" id="lowFloatAlert" hidden>
+      <section class="alert-card" id="walletSetupAlert" hidden>
         <div class="alert-icon">${icon("warning")}</div>
         <div class="alert-copy">
-          <div class="alert-copy-head"><span>Low Float Alert</span><span id="lowFloatRail"></span></div>
-          <p>Balance is <strong id="lowFloatAmount"></strong>, below the recommended float of <strong id="lowFloatThreshold"></strong>.</p>
-          <div class="alert-actions"><button class="button small danger" id="topUpButton">${icon("add_circle")} One-Tap Top-Up</button><span>Min deposit ₱5k</span></div>
+          <div class="alert-copy-head"><span>Finish wallet setup</span></div>
+          <p>Add the GCash number and QR your customers pay into, then sync your balance.</p>
+          <div class="alert-actions"><button class="button small" type="button" id="setupWalletButton">${icon("qr_code_2")} Set up wallet</button></div>
         </div>
       </section>
 
@@ -116,21 +122,9 @@ function dashboardView() {
       </section>
 
       <section class="primary-actions">
-        <button class="quick-action primary" data-go="cash-in"><div class="action-icon">${icon("move_to_inbox")}</div><span>Cash-In</span><small>Add to Wallet</small></button>
-        <button class="quick-action" data-go="cash-out"><div class="action-icon">${icon("outbox")}</div><span>Cash-Out</span><small>Disburse Cash</small></button>
+        <button class="quick-action primary" data-go="cash-in"><div class="action-icon">${icon("move_to_inbox")}</div><span>Cash-In</span><small>Send in GCash</small></button>
+        <button class="quick-action" data-go="cash-out"><div class="action-icon">${icon("outbox")}</div><span>Cash-Out</span><small>Customer pays you</small></button>
         <button class="quick-action" data-go="ledger"><div class="action-icon">${icon("assessment")}</div><span>Reports</span><small>Audit Ledger</small></button>
-      </section>
-
-      <section class="page" style="gap:10px">
-        <div class="section-title"><h3>Connected Rails <span class="tier-pill">6 Rails</span></h3><button class="text-button">Manage ›</button></div>
-        <div class="rails-grid">
-          ${railCard("G", "GCash", "0.00", "100k")}
-          ${railCard("M", "Maya", "0.00", "100k")}
-          ${railCard("GP", "GrabPay", "0.00", "50k")}
-          ${railCard("SP", "ShopeePay", "0.00", "15k")}
-          ${railCard("GT", "GoTyme", "0.00", "50k")}
-          ${railCard("MB", "MariBank", "0.00", "50k")}
-        </div>
       </section>
 
       <section class="ledger-preview">
@@ -138,14 +132,6 @@ function dashboardView() {
         <div id="recentLedgerList" class="recent-ledger-list"><div class="demo-login">Loading your transactions…</div></div>
       </section>
     </div>`;
-}
-
-function railCard(mark, name, amount, limit, low = false) {
-  return `<article class="rail-card card ${low ? "low" : ""}" data-rail="${name}">
-    <div class="rail-head"><div class="rail-name"><div class="rail-logo">${mark}</div>${name}</div>${low ? '<span class="low-pill">Low</span>' : '<i class="status-dot"></i>'}</div>
-    <strong data-rail-balance>₱${amount}</strong><span class="rail-limit">Limit: ₱${limit}</span>
-    <button class="button small ${low ? "danger" : ""}" ${low ? 'data-action="topup"' : ""}>${low ? `${icon("priority_high")}Top Up Now` : `${icon("swap_horiz")}Transfer`}</button>
-  </article>`;
 }
 
 function feedItem(type, mobile, rail, meta, amount, fee = 0) {
@@ -156,90 +142,106 @@ function feedItem(type, mobile, rail, meta, amount, fee = 0) {
 function cashInView() {
   return `
     <div class="page view-enter">
-      <section class="float-strip">
-        <div class="float-chip"><span>E-Wallet Float</span><strong id="cashInFloat">₱0.00</strong></div>
-        <div class="float-chip"><span>Wallet Float</span><strong id="cashInAvailable">₱0.00</strong></div>
+      <section class="wallet-strip">
+        <div><span>GCash balance</span><strong id="cashInWalletBalance">₱0.00</strong></div>
+        <button class="text-button" type="button" data-action="sync-balance">Sync</button>
       </section>
+      ${feeStripMarkup()}
 
       <section class="page" style="gap:10px">
-        <div class="step-heading"><div class="step-number">1</div><h3>Select Customer E-Wallet</h3></div>
-        <div class="rail-picker" id="railPicker" role="group" aria-label="Customer e-wallet">
-          ${[
-            ["G", "GCash", "Instant • QR Ph"],
-            ["M", "Maya", "Instant"],
-            ["GP", "GrabPay", "Instant"],
-            ["SP", "ShopeePay", "Instant"],
-            ["C", "Coins.ph", "Wallet & Crypto"],
-            ["GT", "GoTyme", "Bank • Instant"],
-            ["MB", "MariBank", "Bank • Instant"]
-          ].map(([mark, name, meta]) => railChip(mark, name, meta, state.selectedRail === name)).join("")}
-        </div>
-      </section>
-
-      <section class="page" style="gap:10px">
-        <div class="step-heading"><div class="step-number">2</div><h3>Customer Details & Amount</h3></div>
+        <div class="step-heading"><div class="step-number">1</div><h3>Send GCash to the customer</h3></div>
         <div class="form-card card">
-          <div class="field"><label for="customerMobile">Recipient Mobile Number</label><div class="input-wrap">${icon("phone_iphone")}<input id="customerMobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="0917 842 1930"><button class="icon-button" type="button" id="scanButton" aria-label="Scan customer QR code">${icon("qr_code_scanner")}</button></div></div>
-          <div class="field"><label for="cashInAmount">Cash-In Amount</label><div class="chip-row" id="cashInChips" role="group" aria-label="Quick cash-in amounts">${[500,1000,5000,10000].map(v => `<button class="chip ${v === state.cashInAmount ? "active" : ""}" type="button" data-amount="${v}" aria-pressed="${v === state.cashInAmount}">${peso(v).replace(".00","")}</button>`).join("")}</div>
-          <div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashInAmount" inputmode="numeric" autocomplete="off" aria-label="Cash-in amount" value="${state.cashInAmount.toLocaleString("en-PH")}"></div></div>
-        </div>
-        <div class="summary-card card">
-          <div class="summary-line"><span>Cash-In Fee</span><strong id="cashInFee">${state.cashInAmount <= 500 ? "₱5.00" : "₱10.00"}</strong></div>
-          <div class="summary-line"><span>Selected Rail</span><strong id="selectedRailName">${escapeHtml(state.selectedRail)}</strong></div>
-          <div class="summary-line total"><span>Customer Receives</span><strong id="cashInTotal">${peso(state.cashInAmount)}</strong></div>
+          <p class="auth-help" style="margin-top:0">Open GCash, choose <strong>Send Money</strong>, and send the customer's GCash. When GCash shows the receipt, download or screenshot it.</p>
+          <div class="receipt-actions">
+            <button class="button primary" type="button" id="openGcashCashIn">${icon("login")} Open GCash</button>
+            <label class="button" for="cashInReceiptInput">${icon("qr_code_scanner")} Add receipt</label>
+          </div>
+          <input type="file" id="cashInReceiptInput" accept="image/*" multiple hidden>
+          <p class="auth-help"><strong>Your GCash MPIN stays inside GCash.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
+          <p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
         </div>
       </section>
-      <div class="sticky-action">
-        <div class="qr-actions">
-          <button class="button" type="button" id="scanQrButton">${icon("qr_code_scanner")} Scan QR</button>
-          <button class="button primary" type="button" id="generateQrButton">${icon("qr_code_2")} Generate QR</button>
+
+      <section class="page" style="gap:10px">
+        <div class="step-heading"><div class="step-number">2</div><h3>Read the receipt</h3></div>
+        <div class="form-card card">
+          <div class="balance-scan-preview" id="cashInScanPreview" hidden>
+            <img id="cashInScanImage" alt="GCash receipt being read">
+            <div class="balance-scan-copy">
+              <strong id="cashInScanTitle">Reading receipt…</strong>
+              <span id="cashInScanStatus"></span>
+              <div class="balance-scan-bar"><i id="cashInScanBar"></i></div>
+            </div>
+          </div>
+          <p class="auth-help" id="cashInReceiptHint">Add a screenshot of the GCash Send Money receipt. Ledgerly reads it on this device and never uploads the image.</p>
+          <div class="receipt-readout">
+            <div class="summary-line"><span>Amount on receipt</span><strong id="cashInParsedAmount">—</strong></div>
+            <div class="summary-line"><span>Service fee</span><strong id="cashInParsedFee">—</strong></div>
+            <div class="summary-line"><span>Customer</span><strong id="cashInParsedCustomer">—</strong></div>
+            <div class="summary-line"><span>GCash reference</span><strong id="cashInParsedReference">—</strong></div>
+          </div>
         </div>
-        <button class="button primary confirm-cashin" type="button" id="confirmCashIn">${icon("check_circle")} Confirm Cash-In</button>
+      </section>
+
+      <div class="sticky-action">
+        <button class="button primary" type="button" id="reviewCashInButton">${icon("receipt_long")} Review cash-in</button>
+        <p class="auth-help" style="margin:0;text-align:center">Reads the receipt first, then asks whether the fee is included.</p>
       </div>
     </div>`;
-}
-
-function railChip(mark, name, meta, selected = false) {
-  return `<button type="button" class="rail-chip ${selected ? "selected" : ""}" data-rail="${escapeHtml(name)}" aria-pressed="${selected}"><div class="rail-logo">${escapeHtml(mark)}</div><div><strong>${escapeHtml(name)}</strong><span>${escapeHtml(meta)}</span></div></button>`;
 }
 
 function cashOutView() {
   return `
     <div class="page view-enter">
-      <section class="operating-banner">
-        <div class="hero-row"><div class="eyebrow">Cash Disbursement</div><div class="status-pill">Ready</div></div>
-        <div class="hero-row" style="margin-top:10px"><div><div class="eyebrow">Available Cash</div><strong style="font-size:clamp(20px,6vw,24px)">₱142,850.00</strong></div><span style="font-size:10px">Mobile POS</span></div>
+      <section class="wallet-strip">
+        <div><span>GCash balance</span><strong id="cashOutWalletBalance">₱0.00</strong></div>
+        <button class="text-button" type="button" data-action="sync-balance">Sync</button>
       </section>
+      ${feeStripMarkup()}
 
       <section class="page" style="gap:10px">
-        <div class="step-heading"><div class="step-number">1</div><h3>Select Incoming E-Wallet</h3></div>
-        <div class="rail-picker" id="outRailPicker" role="group" aria-label="Incoming e-wallet">
-          ${[
-            ["G", "GCash", "Tiered Fee"],
-            ["M", "Maya", "Tiered Fee"],
-            ["GP", "GrabPay", "Tiered Fee"],
-            ["SP", "ShopeePay", "Tiered Fee"],
-            ["GT", "GoTyme", "Bank • Tiered Fee"],
-            ["MB", "MariBank", "Bank • Tiered Fee"]
-          ].map(([mark, name, meta]) => railChip(mark, name, meta, state.selectedOutRail === name)).join("")}
+        <div class="step-heading"><div class="step-number">1</div><h3>Customer sends to you</h3></div>
+        <div class="qr-card card">
+          <button class="wallet-qr-tile" type="button" id="showCashOutQr" aria-label="Show my GCash QR">
+            <div class="wallet-qr-image">${icon("qr_code_2")}</div>
+            <span>Show QR</span>
+          </button>
+          <div class="qr-card-copy">
+            <strong id="cashOutNumber">GCash number not saved</strong>
+            <span>Let the customer scan your saved QR or send to this number in their GCash app.</span>
+          </div>
         </div>
       </section>
 
       <section class="page" style="gap:10px">
-        <div class="step-heading"><div class="step-number">2</div><h3>Verify Cash-Out</h3></div>
+        <div class="step-heading"><div class="step-number">2</div><h3>Read the received receipt</h3></div>
         <div class="form-card card">
-          <div class="field"><label for="cashOutMobile">Customer Mobile Number</label><div class="input-wrap">${icon("phone_iphone")}<input id="cashOutMobile" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" value="+63 0917 555 0192"></div></div>
-          <div class="field"><label for="providerReference">Provider Reference <button type="button" class="text-button" id="matchSmsButton" style="float:right">Match SMS</button></label><div class="input-wrap">${icon("tag")}<input id="providerReference" autocomplete="off" maxlength="40" value="# GC-8492019482"></div></div>
-          <div class="field"><label for="cashOutAmount">Withdrawal Amount</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="cashOutAmount" inputmode="numeric" autocomplete="off" aria-label="Withdrawal amount" value="${state.cashOutAmount.toLocaleString("en-PH")}"></div>
-          <div class="chip-row" role="group" aria-label="Quick withdrawal amounts">${[1000,5000,10000,25000].map(v => `<button class="chip ${v === state.cashOutAmount ? "active" : ""}" type="button" data-cashout="${v}" aria-pressed="${v === state.cashOutAmount}">${peso(v).replace(".00","")}</button>`).join("")}</div></div>
-        </div>
-        <div class="summary-card card">
-          <div class="summary-line"><span>Cash-Out Amount</span><strong id="outGross">${peso(state.cashOutAmount)}</strong></div>
-          <div class="summary-line"><span>Merchant Fee</span><strong>+₱10.00</strong></div>
-          <div class="summary-line total"><span>Cash to Hand</span><strong id="outCash">${peso(Math.max(0, state.cashOutAmount - 10))}</strong></div>
+          <p class="auth-help" style="margin-top:0">After the GCash credit appears, download or screenshot the received receipt, then add it here.</p>
+          <div class="receipt-actions">
+            <button class="button primary" type="button" id="openGcashCashOut">${icon("login")} Open GCash</button>
+            <label class="button" for="cashOutReceiptInput">${icon("qr_code_scanner")} Add receipt</label>
+          </div>
+          <input type="file" id="cashOutReceiptInput" accept="image/*" multiple hidden>
+          <div class="balance-scan-preview" id="cashOutScanPreview" hidden>
+            <img id="cashOutScanImage" alt="GCash receipt being read">
+            <div class="balance-scan-copy">
+              <strong id="cashOutScanTitle">Reading receipt…</strong>
+              <span id="cashOutScanStatus"></span>
+              <div class="balance-scan-bar"><i id="cashOutScanBar"></i></div>
+            </div>
+          </div>
+          <div class="receipt-readout">
+            <div class="summary-line"><span>Amount on receipt</span><strong id="cashOutParsedAmount">—</strong></div>
+            <div class="summary-line"><span>Customer</span><strong id="cashOutParsedCustomer">—</strong></div>
+            <div class="summary-line"><span>GCash reference</span><strong id="cashOutParsedReference">—</strong></div>
+          </div>
+          <p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
         </div>
       </section>
-      <div class="sticky-action"><button class="button danger" type="button" id="confirmCashOut">${icon("payments")} Disburse Cash</button></div>
+
+      <div class="sticky-action">
+        <button class="button danger" type="button" id="reviewCashOutButton">${icon("receipt_long")} Review cash-out</button>
+      </div>
     </div>`;
 }
 
@@ -248,10 +250,6 @@ function ledgerView() {
     <div class="page view-enter">
       <div class="ledger-toolbar">
         <button class="button" type="button" id="reportDateButton">${icon("calendar_today")} ${formatReportRange(state.ledgerFrom, state.ledgerTo)}</button>
-        <select class="sort-select" id="ledgerRail" aria-label="Filter by rail">
-          <option value="all">All rails</option>
-          <option>GCash</option><option>Maya</option><option>GrabPay</option><option>ShopeePay</option><option>GoTyme</option><option>MariBank</option><option>Coins.ph</option>
-        </select>
         <select class="sort-select" id="ledgerSort" aria-label="Sort transactions">
           <option value="newest">Newest</option>
           <option value="oldest">Oldest</option>
@@ -295,7 +293,7 @@ function transactionCard(txn) {
   const signedAmount = `${txn.type === "in" ? "+" : "-"}${peso(txn.amount)}`;
   return `<article class="transaction-card card" data-type="${txn.type}" data-search="${escapeHtml(`${txn.name} ${txn.mobile} ${txn.rail} ${txn.ref}`)}" data-amount="${Number(txn.amount)}" data-time="${escapeHtml(txn.time)}">
     <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(txn.type === "in" ? "arrow_downward" : "arrow_upward")}</div><div><strong>${escapeHtml(txn.rail)} ${typeLabel}</strong><p>${directionLabel}: ${escapeHtml(txn.name)} (${escapeHtml(txn.mobile)})</p></div></div><div class="transaction-meta"><strong>${signedAmount}</strong><span>${escapeHtml(txn.time)} • Fee +${peso(txn.fee)}</span></div></div>
-    <div class="transaction-ref"><code>${escapeHtml(txn.ref)}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge">Success</span><button class="icon-button" style="width:36px;height:36px" data-print="${escapeHtml(txn.ref)}" aria-label="Print receipt">${icon("print")}</button></div></div>
+    <div class="transaction-ref"><code>${escapeHtml(txn.ref)}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge">${txn.status === "recorded" ? "Manually recorded" : "Success"}</span><button class="icon-button" style="width:36px;height:36px" data-print="${escapeHtml(txn.ref)}" aria-label="Print receipt">${icon("print")}</button></div></div>
   </article>`;
 }
 
@@ -317,7 +315,6 @@ function render(view = "dashboard") {
 
 function bindView(view) {
   document.querySelectorAll("[data-go]").forEach(button => button.addEventListener("click", () => render(button.dataset.go)));
-  enableHorizontalDrag();
   document.querySelector(".notification-button")?.addEventListener("click", openNotifications);
   loadAccountDashboard();
 
@@ -330,16 +327,12 @@ function bindView(view) {
       eyeToggle.innerHTML = `${icon(state.hideBalances ? "visibility_off" : "visibility")}`;
     });
     document.getElementById("securityStripButton")?.addEventListener("click", openAccountCenter);
+    document.getElementById("showWalletQrButton")?.addEventListener("click", openWalletQr);
+    document.getElementById("syncBalanceButton")?.addEventListener("click", openBalanceSync);
+    document.getElementById("editWalletButton")?.addEventListener("click", openWalletSettings);
+    document.getElementById("editFeesButton")?.addEventListener("click", openFeeSettings);
+    document.getElementById("setupWalletButton")?.addEventListener("click", openWalletSettings);
     loadSecurityStatus();
-    document.getElementById("topUpButton")?.addEventListener("click", () => openTopUp());
-    document.querySelectorAll('[data-action="topup"]').forEach(button => button.addEventListener("click", openTopUp));
-    document.querySelectorAll(".rail-card .button").forEach(button => {
-      button.addEventListener("click", () => {
-        if (button.dataset.action === "topup") openTopUp();
-        else openRailTransfer(button.closest(".rail-card").querySelector(".rail-name").textContent.trim());
-      });
-    });
-    document.querySelector(".section-title .text-button")?.addEventListener("click", openRailManager);
   }
 
   if (view === "cash-in") bindCashIn();
@@ -380,35 +373,44 @@ async function loadAccountDashboard() {
   try {
     const response = await fetch("/api/dashboard");
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Could not load account balances.");
-    const rails = Array.isArray(data.rails) ? data.rails : [];
+    if (!response.ok) throw new Error(data.error || "Could not load your wallet.");
+    const wallet = data.wallet || null;
+    state.wallet = wallet;
     const totals = data.totals || {};
     const recentTransactions = Array.isArray(data.recentTransactions) ? data.recentTransactions : [];
-    const totalCents = rails.reduce((total, rail) => total + Number(rail.balance_cents || 0), 0);
-    const total = state.hideBalances ? "₱•••,•••.••" : peso(totalCents / 100);
-    ["dashboardFloat", "dashboardLiquidity", "dashboardAvailableCash", "cashInFloat", "cashInAvailable"]
+    const balanceText = state.hideBalances ? "₱•••,•••.••" : peso((wallet?.balanceCents || 0) / 100);
+    ["dashboardWalletBalance", "dashboardAvailableCash", "cashInWalletBalance", "cashOutWalletBalance"]
       .forEach(id => {
         const element = document.getElementById(id);
-        if (element) element.textContent = total;
+        if (element) element.textContent = balanceText;
       });
+    const identity = document.getElementById("walletIdentity");
+    if (identity) {
+      identity.textContent = wallet
+        ? [wallet.displayName || "GCash wallet", wallet.mobile].filter(Boolean).join(" · ")
+        : "Set up your wallet";
+    }
+    const synced = document.getElementById("walletSyncedAt");
+    if (synced) {
+      synced.textContent = wallet?.balanceSyncedAt ? `Synced ${timeAgo(wallet.balanceSyncedAt)}` : "Balance not synced";
+    }
     const fees = document.getElementById("dashboardFees");
     if (fees) fees.textContent = `+${peso((totals.fees_cents || 0) / 100)}`;
+    document.querySelectorAll("[data-fee-summary]").forEach(element => {
+      element.textContent = feeRulesSummary();
+    });
     const count = document.getElementById("dashboardTxnCount");
     if (count) count.textContent = `${totals.transaction_count || 0} transactions`;
-    rails.forEach(rail => {
-      const card = document.querySelector(`[data-rail="${CSS.escape(rail.name)}"]`);
-      const balance = card?.querySelector("[data-rail-balance]");
-      if (balance) balance.textContent = state.hideBalances ? "₱•••,•••.••" : peso(rail.balance_cents / 100);
-    });
-    const alert = document.getElementById("lowFloatAlert");
-    const lowRail = rails.find(rail => rail.balance_cents < rail.limit_cents * 0.2);
-    if (alert) {
-      alert.hidden = !lowRail;
-      if (lowRail) {
-        document.getElementById("lowFloatRail").textContent = lowRail.name;
-        document.getElementById("lowFloatAmount").textContent = peso(lowRail.balance_cents / 100);
-        document.getElementById("lowFloatThreshold").textContent = peso(lowRail.limit_cents * 0.2 / 100);
-      }
+    const cashOutNumber = document.getElementById("cashOutNumber");
+    if (cashOutNumber) cashOutNumber.textContent = wallet?.mobile || "GCash number not saved";
+    const cashInWalletName = document.getElementById("cashInWalletName");
+    if (cashInWalletName) cashInWalletName.textContent = wallet?.displayName || "GCash";
+    const setupAlert = document.getElementById("walletSetupAlert");
+    if (setupAlert) setupAlert.hidden = Boolean(wallet?.displayName && wallet?.mobile && wallet?.hasQr);
+    const qrTile = document.getElementById("dashboardQr");
+    if (qrTile) {
+      qrTile.innerHTML = icon("qr_code_2");
+      if (wallet?.hasQr) loadWalletQrImage();
     }
     const recent = document.getElementById("recentLedgerList");
     if (recent) {
@@ -423,181 +425,1183 @@ async function loadAccountDashboard() {
     }
   } catch (error) {
     showToast(navigator.onLine === false
-      ? "You are offline. Reconnect to refresh balances."
-      : (error.message || "Could not load account balances."));
+      ? "You are offline. Reconnect to refresh your wallet."
+      : (error.message || "Could not load your wallet."));
   }
 }
 
 function bindCashIn() {
-  enableHorizontalDrag();
-  document.querySelectorAll("#railPicker .rail-chip").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#railPicker .rail-chip").forEach(item => {
-      item.classList.remove("selected");
-      item.setAttribute("aria-pressed", "false");
-    });
-    button.classList.add("selected");
-    button.setAttribute("aria-pressed", "true");
-    state.selectedRail = button.dataset.rail;
-    document.getElementById("selectedRailName").textContent = state.selectedRail;
-  }));
-  const amountInput = document.getElementById("cashInAmount");
-  document.querySelectorAll("#cashInChips [data-amount]").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#cashInChips [data-amount]").forEach(item => {
-      item.classList.remove("active");
-      item.setAttribute("aria-pressed", "false");
-    });
-    button.classList.add("active");
-    button.setAttribute("aria-pressed", "true");
-    state.cashInAmount = Number(button.dataset.amount);
-    amountInput.value = state.cashInAmount.toLocaleString("en-PH");
-    updateCashIn();
-  }));
-  amountInput.addEventListener("input", () => {
-    state.cashInAmount = Number(amountInput.value.replace(/[^\d]/g,"")) || 0;
-    updateCashIn();
+  document.querySelectorAll('[data-action="sync-balance"]').forEach(button => button.addEventListener("click", openBalanceSync));
+  document.querySelector("[data-open-fees]")?.addEventListener("click", openFeeSettings);
+  document.getElementById("openGcashCashIn")?.addEventListener("click", openGcashApp);
+  const input = document.getElementById("cashInReceiptInput");
+  input?.addEventListener("change", event => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    handleReceiptFiles("in", files);
   });
-  document.getElementById("scanButton")?.addEventListener("click", openQrScanner);
-  document.getElementById("scanQrButton")?.addEventListener("click", openQrScanner);
-  document.getElementById("generateQrButton")?.addEventListener("click", openGeneratedQr);
-  document.getElementById("confirmCashIn")?.addEventListener("click", confirmCashIn);
+  document.getElementById("reviewCashInButton")?.addEventListener("click", () => openTransactionReview("in", null));
 }
 
-function updateCashIn() {
-  const fee = state.cashInAmount <= 500 ? 5 : 10;
-  document.getElementById("cashInFee").textContent = peso(fee);
-  document.getElementById("cashInTotal").textContent = peso(state.cashInAmount);
-}
-
-async function confirmCashIn() {
-  if (navigator.onLine === false) {
-    showToast("You are offline. Reconnect to confirm cash-in.");
-    return;
-  }
-  const mobile = document.getElementById("customerMobile")?.value.trim() || "";
-  if (mobile.length < 7) {
-    showToast("Enter a valid customer mobile number.");
-    return;
-  }
-  if (!Number.isFinite(state.cashInAmount) || state.cashInAmount <= 0) {
-    showToast("Enter a cash-in amount greater than zero.");
-    return;
-  }
-  const button = document.getElementById("confirmCashIn");
-  const fee = state.cashInAmount <= 500 ? 5 : 10;
-  if (button) button.disabled = true;
+function extractGcashMobile(rawValue) {
+  const normalize = value => {
+    const mobile = value.trim().replace(/[\s().-]/g, "");
+    if (/^09\d{9}$/.test(mobile)) return mobile;
+    if (/^9\d{9}$/.test(mobile)) return `0${mobile}`;
+    if (/^\+?639\d{9}$/.test(mobile)) return `0${mobile.replace(/^\+?63/, "")}`;
+    return "";
+  };
+  const raw = String(rawValue || "").trim();
+  const direct = normalize(raw.replace(/^tel:/i, "").split(/[;?]/, 1)[0]);
+  if (direct) return direct;
+  if (!/^https?:\/\//i.test(raw)) return "";
   try {
-    const response = await fetch("/api/transactions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "in",
-        rail: state.selectedRail,
-        customerName: "Customer",
-        mobile,
-        amount: state.cashInAmount,
-        fee
-      })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Transaction failed.");
-    loadAccountDashboard();
-    openModal(`<div class="success-screen"><div class="success-icon">${icon("check")}</div><h3>Cash-In Confirmed</h3><p>${peso(state.cashInAmount)} will be credited to ${escapeHtml(state.selectedRail)}.</p><p><strong>${escapeHtml(data.reference)}</strong></p><button class="button primary" type="button" style="width:100%" id="doneCashIn">Done</button></div>`);
-    document.getElementById("doneCashIn").addEventListener("click", closeModal);
-  } catch (error) {
-    showToast(error.message || "Transaction failed.");
-  } finally {
-    if (button) button.disabled = false;
+    const url = new URL(raw);
+    for (const key of ["mobile", "phone", "number"]) {
+      const mobile = normalize(url.searchParams.get(key) || "");
+      if (mobile) return mobile;
+    }
+  } catch {
+    return "";
   }
+  return "";
 }
 
 function bindCashOut() {
-  enableHorizontalDrag();
-  document.getElementById("matchSmsButton")?.addEventListener("click", () => {
-    document.getElementById("providerReference").value = "# GC-" + Math.floor(1000000000 + Math.random() * 9000000000);
-    showToast("SMS reference matched");
+  document.querySelectorAll('[data-action="sync-balance"]').forEach(button => button.addEventListener("click", openBalanceSync));
+  document.querySelector("[data-open-fees]")?.addEventListener("click", openFeeSettings);
+  document.getElementById("openGcashCashOut")?.addEventListener("click", openGcashApp);
+  const input = document.getElementById("cashOutReceiptInput");
+  input?.addEventListener("change", event => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    handleReceiptFiles("out", files);
   });
-  document.querySelectorAll("#outRailPicker .rail-chip").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("#outRailPicker .rail-chip").forEach(item => {
-      item.classList.remove("selected");
-      item.setAttribute("aria-pressed", "false");
-    });
-    button.classList.add("selected");
-    button.setAttribute("aria-pressed", "true");
-    state.selectedOutRail = button.dataset.rail;
-  }));
-  const amountInput = document.getElementById("cashOutAmount");
-  document.querySelectorAll("[data-cashout]").forEach(button => button.addEventListener("click", () => {
-    document.querySelectorAll("[data-cashout]").forEach(item => {
-      item.classList.remove("active");
-      item.setAttribute("aria-pressed", "false");
-    });
-    button.classList.add("active");
-    button.setAttribute("aria-pressed", "true");
-    state.cashOutAmount = Number(button.dataset.cashout);
-    amountInput.value = state.cashOutAmount.toLocaleString("en-PH");
-    updateCashOut();
-  }));
-  amountInput.addEventListener("input", () => {
-    state.cashOutAmount = Number(amountInput.value.replace(/[^\d]/g,"")) || 0;
-    updateCashOut();
-  });
-  document.getElementById("confirmCashOut")?.addEventListener("click", confirmCashOut);
+  document.getElementById("reviewCashOutButton")?.addEventListener("click", () => openTransactionReview("out", null));
+  document.getElementById("showCashOutQr")?.addEventListener("click", openWalletQr);
 }
 
-async function confirmCashOut() {
-  if (navigator.onLine === false) {
-    showToast("You are offline. Reconnect to disburse cash.");
+function currentFeeRules() {
+  return state.wallet?.feeRules || window.LedgerlyFees.DEFAULT_FEE_RULES;
+}
+
+function computeServiceFee(amount) {
+  return window.LedgerlyFees.computeFee(currentFeeRules(), amount);
+}
+
+function feeRulesSummary() {
+  return window.LedgerlyFees.describeRules(currentFeeRules());
+}
+
+function feeStripMarkup() {
+  return `<button class="fee-strip" type="button" data-open-fees aria-label="Edit service fees">
+    <div class="fee-strip-icon">${icon("payments")}</div>
+    <div class="fee-strip-copy"><strong>Service fees</strong><span data-fee-summary>${escapeHtml(feeRulesSummary())}</span></div>
+    <span class="fee-strip-action">Edit ›</span>
+  </button>`;
+}
+
+function normalizeMobileDigits(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (/^09\d{9}$/.test(digits)) return digits;
+  if (/^9\d{9}$/.test(digits)) return `0${digits}`;
+  if (/^639\d{9}$/.test(digits)) return `0${digits.slice(2)}`;
+  return digits;
+}
+
+function formatMobileDisplay(value) {
+  const digits = normalizeMobileDigits(value);
+  if (/^09\d{9}$/.test(digits)) return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+  return String(value || "").trim();
+}
+
+function receiptReadoutPrefix(type) {
+  return type === "in" ? "cashIn" : "cashOut";
+}
+
+function updateReceiptReadout(type, parsed) {
+  const prefix = receiptReadoutPrefix(type);
+  const set = (suffix, value) => {
+    const element = document.getElementById(`${prefix}${suffix}`);
+    if (element) element.textContent = value || "—";
+  };
+  set("ParsedAmount", parsed && parsed.amount !== null && parsed.amount !== undefined ? peso(parsed.amount) : "");
+  set("ParsedFee", parsed && parsed.fee !== null && parsed.fee !== undefined ? peso(parsed.fee) : "");
+  set("ParsedCustomer", parsed?.recipient || "");
+  set("ParsedReference", parsed?.reference || "");
+}
+
+function mergeReceiptParses(results) {
+  const valid = results.filter(Boolean);
+  if (!valid.length) return {};
+  const withAmount = valid.filter(result => result.amount !== null && result.amount !== undefined);
+  const base = (withAmount.length ? withAmount : valid)
+    .slice()
+    .sort((a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0))[0];
+  const merged = { ...base };
+  for (const key of ["amount", "fee", "reference", "recipient", "mobile", "date", "status"]) {
+    if (merged[key] === null || merged[key] === undefined || merged[key] === "") {
+      const found = valid.find(result => result[key] !== null && result[key] !== undefined && result[key] !== "");
+      if (found) merged[key] = found[key];
+    }
+  }
+  return merged;
+}
+
+async function handleReceiptFiles(type, files) {
+  const selected = (files || []).filter(file => file && /^image\//.test(file.type || "image/"));
+  if (!selected.length) {
+    showToast("Choose a screenshot image of the GCash receipt.");
     return;
   }
-  const mobile = document.getElementById("cashOutMobile")?.value.trim() || "";
-  if (mobile.length < 7) {
-    showToast("Enter a valid customer mobile number.");
-    return;
+  const prefix = receiptReadoutPrefix(type);
+  const preview = document.getElementById(`${prefix}ScanPreview`);
+  const image = document.getElementById(`${prefix}ScanImage`);
+  const title = document.getElementById(`${prefix}ScanTitle`);
+  const status = document.getElementById(`${prefix}ScanStatus`);
+  const bar = document.getElementById(`${prefix}ScanBar`);
+  if (preview) preview.hidden = false;
+  if (title) title.textContent = "Reading receipt…";
+  if (status) status.textContent = "Preparing the receipt reader…";
+  if (bar) bar.style.width = "0%";
+  if (image) {
+    try {
+      if (state.receiptPreviewUrl) URL.revokeObjectURL(state.receiptPreviewUrl);
+      state.receiptPreviewUrl = URL.createObjectURL(selected[0]);
+      image.src = state.receiptPreviewUrl;
+    } catch { /* Preview is optional. */ }
   }
-  if (!Number.isFinite(state.cashOutAmount) || state.cashOutAmount < 10) {
-    showToast("Enter a withdrawal amount of at least ₱10.00.");
-    return;
-  }
-  const button = document.getElementById("confirmCashOut");
-  if (button) button.disabled = true;
+  const setProgress = (message, progress) => {
+    if (title && message) title.textContent = message;
+    if (bar && typeof progress === "number") {
+      bar.style.width = `${Math.max(0, Math.min(100, Math.round(progress * 100)))}%`;
+    }
+  };
   try {
-    const response = await fetch("/api/transactions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: "out",
-        rail: state.selectedOutRail,
-        customerName: "Customer",
-        mobile,
-        amount: state.cashOutAmount,
-        fee: 10
-      })
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Transaction failed.");
-    loadAccountDashboard();
-    openModal(`<div class="success-screen"><div class="success-icon">${icon("payments")}</div><h3>Cash-Out Disbursed</h3><p>${peso(Math.max(0, state.cashOutAmount - 10))} is ready for customer handover.</p><p><strong>${escapeHtml(data.reference)}</strong></p><button class="button primary" type="button" style="width:100%" id="doneCashOut">Done</button></div>`);
-    document.getElementById("doneCashOut").addEventListener("click", closeModal);
+    const results = [];
+    const pages = selected.slice(0, 4);
+    for (let index = 0; index < pages.length; index++) {
+      const label = pages.length > 1 ? `Reading receipt ${index + 1} of ${pages.length}…` : "Reading receipt…";
+      setProgress(label, 0.05);
+      try {
+        results.push(await readReceiptFromImage(pages[index], (message, progress) => setProgress(label, progress)));
+      } catch {
+        results.push(null);
+      }
+    }
+    const merged = mergeReceiptParses(results);
+    updateReceiptReadout(type, merged);
+    const hasAnything = (merged.amount !== null && merged.amount !== undefined) ||
+      Boolean(merged.recipient || merged.mobile || merged.reference);
+    if (bar) bar.style.width = "100%";
+    if (!hasAnything) {
+      if (title) title.textContent = "Could not read this receipt";
+      if (status) status.textContent = "Enter the details manually with Review.";
+      showToast("Could not read the receipt. Enter the details manually.");
+      return;
+    }
+    if (title) title.textContent = "Receipt read";
+    if (status) {
+      status.textContent = merged.amount !== null && merged.amount !== undefined
+        ? `Amount found: ${peso(merged.amount)}. Check the details next.`
+        : "Check the details before recording.";
+    }
+    openTransactionReview(type, merged);
   } catch (error) {
-    showToast(error.message || "Transaction failed.");
-  } finally {
-    if (button) button.disabled = false;
+    if (title) title.textContent = "Could not read this receipt";
+    if (status) status.textContent = error.message || "Enter the details manually with Review.";
+    showToast(error.message || "Could not read the receipt.");
   }
 }
 
-function updateCashOut() {
-  document.getElementById("outGross").textContent = peso(state.cashOutAmount);
-  document.getElementById("outCash").textContent = peso(Math.max(0, state.cashOutAmount - 10));
+async function readReceiptFromImage(blob, onStatus) {
+  const Tesseract = await loadTesseract();
+  if (!window.LedgerlyReceipt) throw new Error("The receipt reader did not load.");
+  const worker = await Tesseract.createWorker("eng", Tesseract.OEM?.LSTM_ONLY ?? 1, {
+    workerPath: "/vendor/tesseract/worker.min.js",
+    corePath: "/vendor/tesseract/core/tesseract-core-lstm.wasm.js",
+    langPath: "/vendor/tesseract/lang",
+    workerBlobURL: false,
+    gzip: true,
+    logger: message => {
+      if (!onStatus) return;
+      if (message.status === "recognizing text") onStatus("Reading the receipt…", message.progress);
+      else if (message.status === "loading language traineddata") onStatus("Loading the receipt reader (first scan only)…", message.progress);
+      else if (message.status === "loading tesseract core") onStatus("Starting the receipt reader…", message.progress);
+      else if (message.status === "initializing api" || message.status === "initializing tesseract") onStatus("Preparing the receipt reader…", message.progress);
+    }
+  });
+  try {
+    const image = await loadImageElement(blob);
+    const first = await worker.recognize(prepareOcrCanvas(image, false));
+    let parsed = window.LedgerlyReceipt.parseReceiptText(first.data.text);
+    let confidence = first.data.confidence;
+    if (parsed.amount === null) {
+      onStatus?.("Trying a high-contrast pass…");
+      const second = await worker.recognize(prepareOcrCanvas(image, true));
+      const secondParsed = window.LedgerlyReceipt.parseReceiptText(second.data.text);
+      if (secondParsed.amount !== null) {
+        parsed = secondParsed;
+        confidence = second.data.confidence;
+      }
+    }
+    return { ...parsed, confidence };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+function readReviewValues(type) {
+  const amount = Number(String(document.getElementById("reviewAmountInput")?.value || "").replace(/[^\d.]/g, "")) || 0;
+  const fee = Math.max(0, Number(String(document.getElementById("reviewFeeInput")?.value || "").replace(/[^\d.]/g, "")) || 0);
+  const name = document.getElementById("reviewNameInput")?.value.trim() || "";
+  const mobileRaw = document.getElementById("reviewMobileInput")?.value.trim() || "";
+  const gcashRef = document.getElementById("reviewGcashRefInput")?.value.trim() || "";
+  const isIn = type === "in";
+  const feeAnswered = !isIn || Boolean(bottomSheet.querySelector("[data-fee-included].active"));
+  const included = isIn && bottomSheet.querySelector('[data-fee-included="yes"]')?.classList.contains("active");
+  const amountToRecord = isIn && included ? Math.max(0, Number((amount - fee).toFixed(2))) : amount;
+  const cashCollected = isIn
+    ? (included ? amount : Number((amount + fee).toFixed(2)))
+    : Math.max(0, Number((amount - fee).toFixed(2)));
+  return {
+    amount,
+    fee,
+    name,
+    mobile: normalizeMobileDigits(mobileRaw),
+    mobileDisplay: formatMobileDisplay(mobileRaw),
+    gcashRef,
+    isIn,
+    feeAnswered,
+    included,
+    amountToRecord,
+    cashCollected
+  };
+}
+
+function ledgerlyReceiptMarkup(details) {
+  return `<div class="receipt-sheet">
+    <div class="receipt-brand"><strong>Ledgerly</strong><span>${escapeHtml(details.title || "Transaction Receipt")}</span></div>
+    <div class="receipt-line"><span>Reference</span><strong>${escapeHtml(details.reference || "Generated on save")}</strong></div>
+    <div class="receipt-line"><span>Customer</span><strong>${escapeHtml(details.name || "GCash customer")}</strong></div>
+    <div class="receipt-line"><span>GCash number</span><strong>${escapeHtml(details.mobile || "—")}</strong></div>
+    ${details.gcashRef ? `<div class="receipt-line"><span>GCash reference</span><strong>${escapeHtml(details.gcashRef)}</strong></div>` : ""}
+    <div class="receipt-line"><span>Amount</span><strong>${peso(details.amount)}</strong></div>
+    <div class="receipt-line"><span>Service fee</span><strong>${peso(details.fee)}</strong></div>
+    <div class="receipt-total"><span>${escapeHtml(details.totalLabel || "Total")}</span><strong>${peso(details.total)}</strong></div>
+  </div>`;
+}
+
+function updateReviewPreview(type) {
+  const values = readReviewValues(type);
+  const totals = document.getElementById("reviewTotals");
+  if (totals) {
+    totals.innerHTML = `
+      <div class="summary-line"><span>Amount on receipt</span><strong>${peso(values.amount)}</strong></div>
+      <div class="summary-line"><span>Service fee</span><strong>${peso(values.fee)}</strong></div>
+      ${values.isIn ? `<div class="summary-line"><span>Fee included?</span><strong>${values.feeAnswered ? (values.included ? "Yes — deducted" : "No — added on top") : "Choose Yes or No"}</strong></div>` : ""}
+      <div class="summary-line"><span>${values.isIn ? "Amount to record" : "Amount received"}</span><strong>${peso(values.isIn ? values.amountToRecord : values.amount)}</strong></div>
+      <div class="summary-line total"><span>${values.isIn ? "Customer pays cash" : "Cash to hand"}</span><strong>${peso(values.cashCollected)}</strong></div>
+    `;
+  }
+  const help = document.getElementById("feeHelp");
+  if (help) {
+    help.textContent = !values.feeAnswered
+      ? "Choose whether the fee is already inside the amount on the receipt or added on top."
+      : values.included
+        ? "Fee included: Ledgerly records the receipt amount minus the fee, because the fee is already inside it."
+        : "Fee separate: record the full receipt amount and add the fee on top of the customer's cash.";
+  }
+  const recordButton = document.getElementById("recordReviewedTransaction");
+  if (recordButton) recordButton.disabled = values.isIn && !values.feeAnswered;
+  const receipt = document.getElementById("reviewReceipt");
+  if (receipt) {
+    receipt.innerHTML = ledgerlyReceiptMarkup({
+      title: values.isIn ? "Cash-In Receipt" : "Cash-Out Receipt",
+      reference: "",
+      name: values.name || "GCash customer",
+      mobile: values.mobileDisplay,
+      gcashRef: values.gcashRef,
+      amount: values.isIn ? values.amountToRecord : values.amount,
+      fee: values.fee,
+      totalLabel: values.isIn ? "Cash to collect" : "Cash to hand",
+      total: values.cashCollected
+    });
+  }
+}
+
+function openTransactionReview(type, parsed) {
+  const isIn = type === "in";
+  const parsedAmount = parsed && parsed.amount !== null && parsed.amount !== undefined ? Number(parsed.amount) : 0;
+  const parsedFee = parsed && parsed.fee !== null && parsed.fee !== undefined ? Number(parsed.fee) : computeServiceFee(parsedAmount);
+  const name = parsed?.recipient || "";
+  const mobile = parsed?.mobile || "";
+  const gcashRef = parsed?.reference || "";
+  openModal(`
+    <div class="sheet-header"><div><h3>${isIn ? "Review cash-in" : "Review cash-out"}</h3><span class="eyebrow">${isIn ? "Receipt · fee · Ledgerly receipt" : "Received receipt · Ledgerly receipt"}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="form-card card" style="box-shadow:none;border:0;padding:0">
+      <div class="field"><label for="reviewAmountInput">Amount on receipt</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="reviewAmountInput" inputmode="decimal" autocomplete="off" aria-label="Amount on receipt" value="${parsedAmount ? parsedAmount.toFixed(2) : ""}" placeholder="0.00"></div></div>
+      <div class="field"><label for="reviewFeeInput">Service fee</label><div class="input-wrap"><span class="currency">PHP</span><input id="reviewFeeInput" inputmode="decimal" autocomplete="off" aria-label="Service fee" value="${parsedFee ? parsedFee.toFixed(2) : "0.00"}"></div><small class="fee-rule-hint">Tier fee: ${escapeHtml(feeRulesSummary())}. Change it if this customer pays a different fee.</small></div>
+      <div class="field"><label for="reviewNameInput">Customer name</label><div class="input-wrap">${icon("person")}<input id="reviewNameInput" maxlength="80" autocomplete="off" value="${escapeHtml(name)}" placeholder="Customer name"></div></div>
+      <div class="field"><label for="reviewMobileInput">Customer GCash number</label><div class="input-wrap">${icon("phone_iphone")}<input id="reviewMobileInput" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${escapeHtml(formatMobileDisplay(mobile))}" placeholder="09XX XXX XXXX"></div></div>
+      <div class="field"><label for="reviewGcashRefInput">GCash reference (optional)</label><div class="input-wrap">${icon("tag")}<input id="reviewGcashRefInput" maxlength="40" autocomplete="off" value="${escapeHtml(gcashRef)}" placeholder="From the GCash receipt"></div></div>
+    </div>
+    ${isIn ? `
+      <div class="fee-question">
+        <span class="field-label">Did the customer include the fee in the amount they sent?</span>
+        <div class="fee-toggle" role="group" aria-label="Fee inclusion">
+          <button type="button" class="fee-choice" data-fee-included="yes" aria-pressed="false">Yes, fee included</button>
+          <button type="button" class="fee-choice" data-fee-included="no" aria-pressed="false">No, fee separate</button>
+        </div>
+        <p class="auth-help" id="feeHelp">Choose whether the fee is already inside the amount on the receipt or added on top.</p>
+      </div>` : ""}
+    <div class="review-totals" id="reviewTotals"></div>
+    <div class="receipt-preview" style="margin-top:12px"><div id="reviewReceipt"></div></div>
+    <p class="login-error" id="reviewError" aria-live="polite"></p>
+    <button class="button primary" type="button" style="width:100%" id="recordReviewedTransaction">${icon("check_circle")} Record ${isIn ? "cash-in" : "cash-out"}</button>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  const feeChoices = Array.from(bottomSheet.querySelectorAll("[data-fee-included]"));
+  feeChoices.forEach(choice => choice.addEventListener("click", () => {
+    feeChoices.forEach(item => {
+      item.classList.toggle("active", item === choice);
+      item.setAttribute("aria-pressed", String(item === choice));
+    });
+    updateReviewPreview(type);
+  }));
+  const amountInput = document.getElementById("reviewAmountInput");
+  const feeInput = document.getElementById("reviewFeeInput");
+  let feeEdited = Boolean(parsed && parsed.fee !== null && parsed.fee !== undefined);
+  amountInput?.addEventListener("input", () => {
+    if (!feeEdited && feeInput) feeInput.value = computeServiceFee(foldFeeAmount(amountInput.value)).toFixed(2);
+    updateReviewPreview(type);
+  });
+  feeInput?.addEventListener("input", () => {
+    feeEdited = true;
+    updateReviewPreview(type);
+  });
+  ["reviewNameInput", "reviewMobileInput", "reviewGcashRefInput"]
+    .forEach(id => document.getElementById(id)?.addEventListener("input", () => updateReviewPreview(type)));
+  updateReviewPreview(type);
+  document.getElementById("recordReviewedTransaction").addEventListener("click", () => recordReviewedTransaction(type));
+}
+
+async function recordReviewedTransaction(type) {
+  const values = readReviewValues(type);
+  const error = document.getElementById("reviewError");
+  const button = document.getElementById("recordReviewedTransaction");
+  if (values.amount <= 0) {
+    error.textContent = "Enter the amount shown on the GCash receipt.";
+    return;
+  }
+  if (values.isIn && !values.feeAnswered) {
+    error.textContent = "Choose whether the customer included the fee.";
+    return;
+  }
+  if (values.isIn && values.amountToRecord <= 0) {
+    error.textContent = "The amount after the fee must be greater than zero.";
+    return;
+  }
+  if (values.mobile.length < 7) {
+    error.textContent = "Enter the customer's GCash number.";
+    return;
+  }
+  if (!values.name) {
+    error.textContent = "Enter the customer's name.";
+    return;
+  }
+  if (navigator.onLine === false) {
+    error.textContent = "You are offline. Reconnect to record the transaction.";
+    return;
+  }
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const data = await recordTransaction({
+      type,
+      customerName: values.name,
+      mobile: values.mobileDisplay || values.mobile,
+      amount: values.isIn ? values.amountToRecord : values.amount,
+      fee: values.fee
+    });
+    closeModal();
+    await loadAccountDashboard();
+    if (document.getElementById("transactionList")) refreshLedger();
+    showRecordedReceipt(data, {
+      type,
+      name: values.name,
+      mobile: values.mobileDisplay || values.mobile,
+      gcashRef: values.gcashRef,
+      amount: values.isIn ? values.amountToRecord : values.amount,
+      fee: values.fee,
+      cashCollected: values.cashCollected
+    });
+  } catch (recordError) {
+    error.textContent = recordError.message || "Could not record the transaction.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function showRecordedReceipt(data, details) {
+  const isIn = details.type === "in";
+  const message = isIn
+    ? `${peso(details.amount)} sent to ${details.mobile}. Collect ${peso(details.cashCollected)} cash.`
+    : `${peso(details.cashCollected)} cash to hand; ${peso(details.amount)} received from ${details.mobile}.`;
+  openModal(`
+    <div class="success-screen">
+      <div class="success-icon">${icon("check_circle")}</div>
+      <h3>${isIn ? "Cash-In Recorded" : "Cash-Out Recorded"}</h3>
+      <p>${escapeHtml(message)}</p>
+    </div>
+    <div class="receipt-preview" style="margin-top:12px">
+      ${ledgerlyReceiptMarkup({
+        title: isIn ? "Cash-In Receipt" : "Cash-Out Receipt",
+        reference: data.reference,
+        name: details.name,
+        mobile: details.mobile,
+        gcashRef: details.gcashRef,
+        amount: details.amount,
+        fee: details.fee,
+        totalLabel: isIn ? "Cash to collect" : "Cash to hand",
+        total: details.cashCollected
+      })}
+    </div>
+    <div class="sheet-actions" style="margin-top:12px">
+      <button class="button" type="button" id="closeRecordedReceipt">${icon("close")} Done</button>
+      <button class="button primary" type="button" id="printRecordedReceipt">${icon("print")} Print / Save PDF</button>
+    </div>
+  `);
+  bottomSheet.querySelector("#closeRecordedReceipt").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#printRecordedReceipt").addEventListener("click", () => {
+    const sheet = bottomSheet.querySelector(".receipt-sheet");
+    if (sheet) printReceiptElement(sheet);
+  });
+}
+
+function printReceiptElement(sheet) {
+  const receipt = sheet.outerHTML;
+  const printWindow = window.open("", "_blank", "width=420,height=700");
+  if (!printWindow) {
+    showToast("Allow pop-ups to print the receipt.");
+    return;
+  }
+  printWindow.document.write(`<!doctype html><html><head><title>Ledgerly Receipt</title><style>body{font-family:Arial,sans-serif;padding:24px}.receipt-sheet{max-width:320px;margin:auto}.receipt-brand{text-align:center;border-bottom:1px dashed #333;padding-bottom:12px;margin-bottom:12px}.receipt-brand strong,.receipt-brand span{display:block}.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:12px}.receipt-total{border-top:1px dashed #333;padding-top:10px;font-size:16px}@media print{body{padding:0}}</style></head><body>${receipt}</body></html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+}
+
+function timeAgo(value) {
+  if (!value) return "never";
+  const then = new Date(`${String(value).replace(" ", "T")}Z`).getTime();
+  if (!Number.isFinite(then)) return "just now";
+  const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+async function loadWalletQrImage() {
+  const tile = document.getElementById("dashboardQr");
+  if (!tile) return;
+  try {
+    const response = await fetch("/api/wallet/qr");
+    const data = await response.json();
+    if (!response.ok || !data.qr) throw new Error(data.error || "Could not load your QR.");
+    tile.innerHTML = `<img alt="Your GCash QR" src="${data.qr}">`;
+  } catch (error) {
+    tile.innerHTML = icon("qr_code_2");
+    showToast(error.message || "Could not load your GCash QR.");
+  }
+}
+
+async function copyText(value, message) {
+  if (!value) {
+    showToast("Nothing to copy yet.");
+    return;
+  }
+  if (!navigator.clipboard?.writeText) {
+    showToast("Clipboard is not available on this device.");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(value);
+    showToast(message);
+  } catch {
+    showToast("Could not copy to clipboard.");
+  }
+}
+
+function openWalletSettings(draft = {}) {
+  const wallet = state.wallet || {};
+  const displayName = draft.displayName !== undefined ? draft.displayName : wallet.displayName || state.user?.name || "";
+  const mobile = draft.mobile !== undefined ? draft.mobile : wallet.mobile || "";
+  openModal(`
+    <div class="sheet-header"><div><h3>GCash wallet</h3><span class="eyebrow">Your receiving account</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <form id="walletForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
+      <div class="field"><label for="walletName">GCash account name</label><div class="input-wrap">${icon("person")}<input id="walletName" maxlength="60" autocomplete="name" value="${escapeHtml(displayName)}" required></div></div>
+      <div class="field"><label for="walletMobile">GCash number</label><div class="input-wrap">${icon("phone_iphone")}<input id="walletMobile" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="09XX XXX XXXX" value="${escapeHtml(mobile)}"></div></div>
+      <div class="field">
+        <label for="walletQrInput">GCash QR</label>
+        <label class="qr-upload" for="walletQrInput">
+          <div class="wallet-qr-image" id="walletQrUploadPreview">${draft.selectedQr ? `<img alt="Selected GCash QR" src="${draft.selectedQr}">` : wallet.hasQr ? icon("qr_code_2") : icon("add_circle")}</div>
+          <div><strong>${wallet.hasQr ? "Replace your QR" : "Upload your GCash QR"}</strong><span id="walletQrStatus" aria-live="polite">PNG, JPEG or WebP. Use the QR customers send payments to.</span></div>
+        </label>
+        <input id="walletQrInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <button class="button scan-qr-button" type="button" id="scanWalletQr">${icon("qr_code_2")} Scan QR with camera</button>
+      </div>
+      <p class="login-error" id="walletError" aria-live="polite"></p>
+      <button class="button primary" type="submit">${icon("save")} Save wallet</button>
+    </form>
+    <p class="auth-help">Ledgerly stores the QR image and number only. Never share your MPIN or the OTP sent to your phone.</p>
+  `);
+
+  let selectedQr = draft.selectedQr || "";
+  const preview = document.getElementById("walletQrUploadPreview");
+  const qrStatus = document.getElementById("walletQrStatus");
+  if (draft.qrScanned) qrStatus.textContent = "QR scanned. Verify it is your GCash receive QR, then save.";
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  document.getElementById("scanWalletQr").addEventListener("click", () => {
+    const scanDraft = {
+      displayName: document.getElementById("walletName").value,
+      mobile: document.getElementById("walletMobile").value,
+      selectedQr
+    };
+    openQrScanner(rawValue => {
+      const scannedQr = createQrImage(rawValue, 720);
+      if (!scannedQr) throw new Error("Could not recreate that QR. Try scanning it again in better light.");
+      openWalletSettings({ ...scanDraft, selectedQr: scannedQr, qrScanned: true });
+      return { accepted: true, message: "QR scanned" };
+    });
+  });
+  document.getElementById("walletQrInput").addEventListener("change", async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const result = await readQrImage(file);
+      selectedQr = result.data;
+      preview.innerHTML = `<img alt="Selected GCash QR" src="${selectedQr}">`;
+      qrStatus.textContent = result.recreated
+        ? "QR recreated from its original content for a crisp display."
+        : result.decoded
+          ? "QR read, but could not be recreated. The uploaded image will be used."
+          : "QR content could not be read. The uploaded image will be used.";
+      document.getElementById("walletError").textContent = "";
+    } catch (error) {
+      selectedQr = "";
+      document.getElementById("walletError").textContent = error.message || "Could not read that image.";
+    }
+  });
+  document.getElementById("walletForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const error = document.getElementById("walletError");
+    const displayName = document.getElementById("walletName").value.trim();
+    const mobile = document.getElementById("walletMobile").value.trim();
+    if (!displayName || !mobile) {
+      error.textContent = "Enter the name and mobile number on your GCash account.";
+      return;
+    }
+    error.textContent = "";
+    const button = bottomSheet.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/wallet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName, mobile, ...(selectedQr ? { qr: selectedQr } : {}) })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save your wallet.");
+      state.wallet = data.wallet;
+      closeModal();
+      await loadAccountDashboard();
+      showToast("GCash wallet saved");
+    } catch (saveError) {
+      error.textContent = saveError.message || "Could not save your wallet.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+const SHARE_CACHE = "ledgerly-share-v1";
+const SHARE_IMAGE_KEY = "/__shared-balance-image";
+const SHARE_TEXT_KEY = "/__shared-balance-text";
+let tesseractLoader = null;
+
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tesseractLoader) {
+    tesseractLoader = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/vendor/tesseract/tesseract.min.js";
+      script.async = true;
+      script.onload = () => {
+        if (window.Tesseract) resolve(window.Tesseract);
+        else reject(new Error("The balance reader could not start."));
+      };
+      script.onerror = () => reject(new Error("The balance reader could not be loaded. Check your connection and try again."));
+      document.head.appendChild(script);
+    }).catch(error => {
+      tesseractLoader = null;
+      throw error;
+    });
+  }
+  return tesseractLoader;
+}
+
+function loadImageElement(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file is not a readable image."));
+    };
+    image.src = url;
+  });
+}
+
+function prepareOcrCanvas(image, invert) {
+  const longest = Math.max(image.naturalWidth, image.naturalHeight);
+  const scale = longest < 1200 ? Math.min(2.5, 1600 / longest) : 1;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("This browser cannot read screenshots.");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  const data = pixels.data;
+  for (let index = 0; index < data.length; index += 4) {
+    const gray = Math.round(0.299 * data[index] + 0.587 * data[index + 1] + 0.114 * data[index + 2]);
+    const value = invert ? 255 - gray : gray;
+    data[index] = value;
+    data[index + 1] = value;
+    data[index + 2] = value;
+  }
+  context.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+async function readBalanceFromImage(blob, onStatus) {
+  const Tesseract = await loadTesseract();
+  if (!window.LedgerlyBalance) throw new Error("The balance reader did not load.");
+  const worker = await Tesseract.createWorker("eng", Tesseract.OEM?.LSTM_ONLY ?? 1, {
+    workerPath: "/vendor/tesseract/worker.min.js",
+    corePath: "/vendor/tesseract/core/tesseract-core-lstm.wasm.js",
+    langPath: "/vendor/tesseract/lang",
+    workerBlobURL: false,
+    gzip: true,
+    logger: message => {
+      if (!onStatus) return;
+      if (message.status === "recognizing text") {
+        onStatus("Reading the balance…", message.progress);
+      } else if (message.status === "loading language traineddata") {
+        onStatus("Loading the balance reader (first scan only)…", message.progress);
+      } else if (message.status === "loading tesseract core") {
+        onStatus("Starting the balance reader…", message.progress);
+      } else if (message.status === "initializing api" || message.status === "initializing tesseract") {
+        onStatus("Preparing the balance reader…", message.progress);
+      }
+    }
+  });
+  try {
+    const image = await loadImageElement(blob);
+    const first = await worker.recognize(prepareOcrCanvas(image, false));
+    let parsed = window.LedgerlyBalance.parseBalanceText(first.data.text);
+    let confidence = first.data.confidence;
+    if (parsed.amount === null || parsed.score < 5) {
+      onStatus?.("Trying a high-contrast pass…");
+      const second = await worker.recognize(prepareOcrCanvas(image, true));
+      const secondParsed = window.LedgerlyBalance.parseBalanceText(second.data.text);
+      if (secondParsed.amount !== null && (parsed.amount === null || secondParsed.score > parsed.score)) {
+        parsed = secondParsed;
+        confidence = second.data.confidence;
+      }
+    }
+    return { ...parsed, confidence };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function readSharedBalance() {
+  if (!("caches" in window)) return null;
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    const [imageResponse, textResponse] = await Promise.all([
+      cache.match(SHARE_IMAGE_KEY),
+      cache.match(SHARE_TEXT_KEY)
+    ]);
+    if (!imageResponse && !textResponse) return null;
+    return {
+      blob: imageResponse ? await imageResponse.blob() : null,
+      text: textResponse ? await textResponse.text() : ""
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function clearSharedBalance() {
+  if (!("caches" in window)) return;
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    await Promise.all([cache.delete(SHARE_IMAGE_KEY), cache.delete(SHARE_TEXT_KEY)]);
+  } catch {
+    /* Cache Storage can be unavailable in private modes; the share is optional. */
+  }
+}
+
+const GCASH_PACKAGE = "com.globe.gcash.android";
+// GCash's own "Open GCash in the app" link, the one its website's smart banner
+// uses. It is the fallback when a browser refuses the intent below.
+const GCASH_APP_LINK =
+  "https://gcash.onelink.me/GWEy?pid=smart_banner_v2&deep_link_value=home&af_dp=gcash%3A%2F%2Fcom.mynt.gcash%2Fapp";
+
+function gcashIntent() {
+  // GCash's launcher activity is not exported to browsers (it has no BROWSABLE
+  // category), so a MAIN/LAUNCHER intent is refused and Chrome falls back to
+  // the Play Store. `com.mynt.gcash/app` is the app's browser-safe entry point
+  // and the same deep link GCash's own site hands off to.
+  const fallback = encodeURIComponent(`${location.origin}/?gcash=missing`);
+  return [
+    "intent://com.mynt.gcash/app#Intent",
+    "scheme=gcash",
+    `package=${GCASH_PACKAGE}`,
+    `S.browser_fallback_url=${fallback}`,
+    "end"
+  ].join(";");
+}
+
+function launchGcashApp() {
+  // Chrome documents intent anchors as the reliable hand-off; changing
+  // location to an intent URL is ignored by some Android browsers.
+  const anchor = document.createElement("a");
+  anchor.href = gcashIntent();
+  anchor.rel = "noopener";
+  anchor.hidden = true;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+function openGcashApp() {
+  if (/android/i.test(navigator.userAgent)) {
+    state.syncLeftForGcash = true;
+    launchGcashApp();
+    return;
+  }
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    state.syncLeftForGcash = true;
+    window.location.href = "gcash://com.mynt.gcash/app";
+    return;
+  }
+  showToast("Open the GCash app on your phone, then take a screenshot of your balance.");
+}
+
+function handleGcashLaunchResult() {
+  const params = new URLSearchParams(location.search);
+  if (params.get("gcash") !== "missing") return;
+  history.replaceState(null, "", location.pathname);
+  showToast("GCash did not open. Check that it is installed, or open it from your home screen.");
+}
+
+function openBalanceSync(options) {
+  const opts = options && !(options instanceof Event) ? options : {};
+  const wallet = state.wallet;
+  const current = wallet ? (wallet.balanceCents / 100).toFixed(2) : "";
+  const android = /android/i.test(navigator.userAgent);
+  openModal(`
+    <div class="sheet-header"><div><h3>Sync GCash balance</h3><span class="eyebrow">Scan · paste · manual</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">GCash does not share your balance with other apps. Open GCash, screenshot the balance, then scan or share the screenshot here. Ledgerly reads it on this device — the image is not uploaded.</p>
+    <p class="auth-help" style="margin-top:8px"><strong>Your GCash MPIN stays inside GCash.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
+    <div class="balance-sync-actions">
+      <button class="button primary" type="button" id="openGcashButton">${icon("link")} Open GCash</button>
+      <label class="button" for="balanceShotInput">${icon("qr_code_scanner")} Scan screenshot</label>
+      <button class="button" type="button" id="pasteBalanceButton">${icon("tag")} Paste</button>
+    </div>
+    <p class="balance-sync-hint">Still on this screen? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
+    <input type="file" id="balanceShotInput" accept="image/*" hidden>
+    <div class="balance-scan-preview" id="balanceScanPreview" hidden>
+      <img id="balanceScanImage" alt="Screenshot being read">
+      <div class="balance-scan-copy">
+        <strong id="balanceScanTitle">Reading screenshot…</strong>
+        <span id="balanceScanStatus"></span>
+        <div class="balance-scan-bar"><i id="balanceScanBar"></i></div>
+      </div>
+    </div>
+    <div class="field"><label for="walletBalanceInput">GCash balance</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="walletBalanceInput" inputmode="decimal" autocomplete="off" aria-label="GCash balance" value="${current}" placeholder="0.00"></div></div>
+    <p class="login-error" id="walletBalanceError" aria-live="polite"></p>
+    <button class="button primary" type="button" style="width:100%" id="saveWalletBalance">${icon("sync")} Save balance</button>
+    <div class="balance-paste" id="balancePaste" hidden>
+      <textarea id="balancePasteText" placeholder="Paste the GCash text here"></textarea>
+      <button class="button" type="button" id="usePastedBalance">Use pasted text</button>
+    </div>
+    <details class="balance-how">
+      <summary>How to get the balance</summary>
+      <ol>
+        <li>Open GCash and check your wallet balance.</li>
+        <li>Take a screenshot of the screen.</li>
+        ${android
+          ? "<li>Share the screenshot to Ledgerly, or tap <strong>Scan screenshot</strong> and pick it.</li>"
+          : "<li>Tap <strong>Scan screenshot</strong> and pick it from Photos.</li>"}
+        <li>Check the detected amount, then tap <strong>Save balance</strong>.</li>
+      </ol>
+    </details>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+
+  const input = document.getElementById("walletBalanceInput");
+  const preview = document.getElementById("balanceScanPreview");
+  const previewImage = document.getElementById("balanceScanImage");
+  const title = document.getElementById("balanceScanTitle");
+  const status = document.getElementById("balanceScanStatus");
+  const bar = document.getElementById("balanceScanBar");
+  const pasteArea = document.getElementById("balancePaste");
+  const pasteText = document.getElementById("balancePasteText");
+  const saveButton = document.getElementById("saveWalletBalance");
+  let previewUrl = "";
+  let scanToken = 0;
+
+  const setProgress = (heading, detail, progress) => {
+    title.textContent = heading;
+    status.textContent = detail || "";
+    if (typeof progress === "number" && Number.isFinite(progress)) {
+      const percent = Math.max(0, Math.min(100, Math.round(progress * 100)));
+      bar.style.width = `${percent}%`;
+    }
+  };
+
+  const useText = text => {
+    const parsed = window.LedgerlyBalance?.parseBalanceText(text);
+    if (!parsed || parsed.amount === null) {
+      showToast("No balance found in that text");
+      return false;
+    }
+    input.value = parsed.amount.toFixed(2);
+    preview.hidden = true;
+    showToast(`Detected ${peso(parsed.amount)} — check it, then save`);
+    input.focus({ preventScroll: true });
+    input.select?.();
+    return true;
+  };
+
+  const readImage = async file => {
+    if (!file) return;
+    if (!/^image\//.test(file.type || "")) {
+      showToast("Choose an image file");
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      showToast("Use a screenshot under 15 MB");
+      return;
+    }
+    preview.hidden = false;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(file);
+    previewImage.src = previewUrl;
+    setProgress("Reading screenshot…", "The first scan loads the reader (about 7 MB).", 0);
+    const token = ++scanToken;
+    saveButton.disabled = true;
+    try {
+      const result = await readBalanceFromImage(file, (heading, progress) => {
+        if (token === scanToken) {
+          setProgress(heading, typeof progress === "number" ? `${Math.round(progress * 100)}%` : "", progress);
+        }
+      });
+      if (token !== scanToken) return;
+      if (result.amount === null) {
+        setProgress("No balance found", "Try a clearer screenshot where the balance is visible, or type it below.", 0);
+        return;
+      }
+      input.value = result.amount.toFixed(2);
+      const alternatives = (result.alternatives || []).map(item => peso(item.amount)).join(", ");
+      setProgress(
+        `Detected ${peso(result.amount)}`,
+        alternatives
+          ? `Check it before saving. Other numbers seen: ${alternatives}.`
+          : `Read from your screenshot. Check it, then tap Save balance.`,
+        1
+      );
+      input.focus({ preventScroll: true });
+      input.select?.();
+    } catch (error) {
+      if (token !== scanToken) return;
+      setProgress("Could not read the screenshot", error.message || "Try again or type the balance.", 0);
+    } finally {
+      if (token === scanToken) saveButton.disabled = false;
+    }
+  };
+
+  const consumeShared = async () => {
+    let shared = opts.sharedBlob || opts.sharedText ? { blob: opts.sharedBlob, text: opts.sharedText } : state.pendingShare;
+    state.pendingShare = null;
+    if (!shared) {
+      shared = await readSharedBalance();
+      if (shared) await clearSharedBalance();
+    }
+    if (!shared) return;
+    if (shared.blob) readImage(shared.blob);
+    else if (shared.text) useText(shared.text);
+  };
+
+  const onVisibility = () => {
+    if (document.visibilityState !== "visible" || !state.syncLeftForGcash) return;
+    state.syncLeftForGcash = false;
+    showToast("Welcome back — scan or share the screenshot you took");
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  state.sheetCleanup = () => {
+    document.removeEventListener("visibilitychange", onVisibility);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  };
+
+  document.getElementById("openGcashButton").addEventListener("click", openGcashApp);
+  document.getElementById("balanceShotInput").addEventListener("change", event => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) readImage(file);
+  });
+  document.getElementById("pasteBalanceButton").addEventListener("click", async () => {
+    try {
+      if (!navigator.clipboard?.readText) throw new Error("Clipboard is not available.");
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) throw new Error("Clipboard is empty.");
+      useText(text);
+    } catch {
+      pasteArea.hidden = false;
+      pasteText.focus();
+      showToast("Paste the GCash text into the box, then tap Use pasted text");
+    }
+  });
+  document.getElementById("usePastedBalance").addEventListener("click", () => {
+    if (pasteText.value.trim()) useText(pasteText.value);
+  });
+
+  input.focus({ preventScroll: true });
+  saveButton.addEventListener("click", async event => {
+    const error = document.getElementById("walletBalanceError");
+    const button = event.currentTarget;
+    const raw = input.value.replace(/[,\s]/g, "");
+    const balance = Number(raw);
+    if (!raw || !Number.isFinite(balance) || balance < 0 || !/^\d+(\.\d{1,2})?$/.test(raw)) {
+      error.textContent = "Enter a valid balance with up to two decimal places.";
+      return;
+    }
+    error.textContent = "";
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/wallet/balance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ balance })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not sync your balance.");
+      state.wallet = data.wallet;
+      state.pendingShare = null;
+      await clearSharedBalance();
+      closeModal();
+      await loadAccountDashboard();
+      showToast("GCash balance synced");
+    } catch (syncError) {
+      error.textContent = syncError.message || "Could not sync your balance.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  consumeShared();
+}
+
+async function consumePendingShare() {
+  if (!state.user) return;
+  const shared = await readSharedBalance();
+  if (!shared) return;
+  await clearSharedBalance();
+  state.pendingShare = shared;
+  openBalanceSync();
+}
+
+async function handleSharedBalanceOnLoad() {
+  const params = new URLSearchParams(location.search);
+  const shareState = params.get("share");
+  if (!shareState) return;
+  history.replaceState(null, "", location.pathname);
+  if (shareState === "unavailable") {
+    showToast("Open Ledgerly once, then share the screenshot again");
+    return;
+  }
+  if (shareState === "empty") {
+    showToast("That share did not include a screenshot");
+    return;
+  }
+  if (shareState === "error") {
+    showToast("Could not receive the shared screenshot");
+    return;
+  }
+  if (!state.user) {
+    showToast("Sign in, then tap Sync balance to use the shared screenshot");
+    return;
+  }
+  await consumePendingShare();
+}
+
+async function openWalletQr() {
+  const hasQr = Boolean(state.wallet?.hasQr);
+  openModal(`
+    <div class="sheet-header"><div><h3>My GCash QR</h3><span class="eyebrow">Customer scans to send</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="qr-preview" id="walletQrPreview"><span class="eyebrow">${hasQr ? "Loading your QR…" : "No QR uploaded yet"}</span></div>
+    <div class="summary-line"><span>GCash number</span><strong>${escapeHtml(state.wallet?.mobile || "Not saved")}</strong></div>
+    <div class="sheet-actions">
+      <button class="button" type="button" id="copyWalletNumber">${icon("tag")} Copy number</button>
+      <button class="button" type="button" id="editWalletQr">${icon("qr_code_2")} ${hasQr ? "Replace QR" : "Upload QR"}</button>
+    </div>
+    <p class="auth-help" id="walletQrNote">The customer completes the send in their own GCash app.</p>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  document.getElementById("copyWalletNumber").addEventListener("click", () => copyText(state.wallet?.mobile, "GCash number copied"));
+  document.getElementById("editWalletQr").addEventListener("click", openWalletSettings);
+  if (!hasQr) return;
+  try {
+    const response = await fetch("/api/wallet/qr");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not load your QR.");
+    const preview = document.getElementById("walletQrPreview");
+    const payload = await decodeQrDataUrl(data.qr);
+    let generated = false;
+    if (payload) {
+      preview.innerHTML = '<div class="wallet-qr-generated" id="walletQrGenerated"></div>';
+      try {
+        generated = renderQrCode(document.getElementById("walletQrGenerated"), payload, 720);
+      } catch {
+        generated = false;
+      }
+    }
+    if (generated) {
+      preview.classList.add("qr-preview-generated");
+      document.getElementById("walletQrNote").textContent = "Recreated from the same content as your uploaded GCash QR.";
+    } else {
+      preview.innerHTML = `<img alt="Your uploaded GCash QR" src="${data.qr}">`;
+      document.getElementById("walletQrNote").textContent = "Showing your uploaded GCash QR image.";
+    }
+  } catch (error) {
+    const preview = document.getElementById("walletQrPreview");
+    if (preview) preview.innerHTML = `<span class="eyebrow">${escapeHtml(error.message || "Could not load your QR.")}</span>`;
+  }
+}
+
+function decodeQrDataUrl(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onerror = () => reject(new Error("Could not load the uploaded QR image."));
+    image.onload = () => {
+      try {
+        const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        if (!context || typeof window.jsQR !== "function") return resolve("");
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        const code = window.jsQR(pixels.data, pixels.width, pixels.height, { inversionAttempts: "attemptBoth" });
+        resolve(code?.data || "");
+      } catch (error) {
+        reject(error);
+      }
+    };
+    image.src = dataUrl;
+  });
+}
+
+function renderQrCode(container, payload, size) {
+  if (!window.QRCode) return false;
+  container.replaceChildren();
+  new window.QRCode(container, {
+    text: payload,
+    width: size,
+    height: size,
+    correctLevel: window.QRCode.CorrectLevel.M,
+    colorDark: "#000000",
+    colorLight: "#ffffff"
+  });
+  return Boolean(container.querySelector("canvas, svg, table"));
+}
+
+function readQrImage(file) {
+  return new Promise((resolve, reject) => {
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      return reject(new Error("Choose a PNG, JPEG or WebP image."));
+    }
+    if (file.size > 8 * 1024 * 1024) return reject(new Error("That image is larger than 8 MB."));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read that image."));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error("That file is not a readable image."));
+      image.onload = () => {
+        try {
+          const scale = Math.min(1, 720 / Math.max(image.width, image.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext("2d");
+          if (!context) return reject(new Error("Could not prepare that QR image."));
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+          const code = typeof window.jsQR === "function"
+            ? window.jsQR(pixels.data, pixels.width, pixels.height, { inversionAttempts: "attemptBoth" })
+            : null;
+          let generatedQr = "";
+          if (code?.data) {
+            try {
+              generatedQr = createQrImage(code.data, 720);
+            } catch {
+              generatedQr = "";
+            }
+          }
+          const data = generatedQr || canvas.toDataURL("image/jpeg", 0.8);
+          if (data.length > 680000) return reject(new Error("That QR image is too large to save. Choose a smaller image."));
+          resolve({ data, decoded: Boolean(code?.data), recreated: Boolean(generatedQr) });
+        } catch (error) {
+          reject(error);
+        }
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function createQrImage(payload, size) {
+  const container = document.createElement("div");
+  if (!renderQrCode(container, payload, size)) return "";
+  const canvas = container.querySelector("canvas");
+  return canvas ? canvas.toDataURL("image/png") : "";
+}
+
+async function recordTransaction(draft) {
+  const response = await fetch("/api/transactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(draft)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Transaction failed.");
+  return data;
 }
 
 function bindLedger() {
-  enableHorizontalDrag();
-  const railSelect = document.getElementById("ledgerRail");
-  railSelect.value = state.ledgerRail;
-  railSelect.addEventListener("change", () => {
-    state.ledgerRail = railSelect.value;
-    refreshLedger();
-  });
   refreshLedger();
 
   const search = document.getElementById("ledgerSearch");
@@ -617,7 +1621,7 @@ function bindLedger() {
       showToast("You are offline. Reconnect to export the ledger.");
       return;
     }
-    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, rail: state.ledgerRail });
+    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo });
     window.location.href = `/api/export?${params}`;
   });
   document.getElementById("reportDateButton")?.addEventListener("click", openDateSelector);
@@ -628,7 +1632,7 @@ async function refreshLedger() {
   if (!list) return;
   list.innerHTML = '<div class="demo-login">Loading transactions…</div>';
   try {
-    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, rail: state.ledgerRail });
+    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo });
     const response = await fetch(`/api/transactions?${params}`);
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || "Could not load report.");
@@ -641,7 +1645,7 @@ async function refreshLedger() {
     document.getElementById("reportCashOut").textContent = peso(sum(outRows, "amount_cents"));
     document.getElementById("reportFees").textContent = peso(sum(rows, "fee_cents"));
     document.getElementById("reportCaption").textContent =
-      `${rows.length} transactions • ${formatReportRange(state.ledgerFrom, state.ledgerTo)} • ${state.ledgerRail === "all" ? "All rails" : state.ledgerRail}`;
+      `${rows.length} transactions • ${formatReportRange(state.ledgerFrom, state.ledgerTo)}`;
 
     document.querySelector('[data-filter="all"]').textContent = `All (${rows.length})`;
     document.querySelector('[data-filter="in"]').textContent = `Cash-In (${inRows.length})`;
@@ -655,8 +1659,9 @@ async function refreshLedger() {
       amount: row.amount_cents / 100,
       fee: row.fee_cents / 100,
       time: row.created_at,
-      ref: row.reference
-    })).join("") : '<div class="demo-login">No transactions found for this date and rail.</div>';
+      ref: row.reference,
+      status: row.status
+    })).join("") : '<div class="demo-login">No transactions found for this date range.</div>';
     bindLedgerActions();
     filterLedger();
   } catch (error) {
@@ -738,71 +1743,7 @@ function filterLedger() {
   });
 }
 
-function openGeneratedQr() {
-  const payload = JSON.stringify({
-    app: "Ledgerly",
-    rail: state.selectedRail,
-    amount: state.cashInAmount,
-    currency: "PHP",
-    recipient: "Ledgerly Merchant"
-  });
-  openModal(`
-    <div class="sheet-header"><div><h3>${escapeHtml(state.selectedRail)} Payment QR</h3><span class="eyebrow">Customer scan to pay</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <div class="qr-preview">
-      <div id="generatedQr"></div>
-      <strong>${escapeHtml(state.selectedRail)}</strong>
-      <span>${peso(state.cashInAmount)}</span>
-    </div>
-  `);
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  if (window.QRCode) {
-    new QRCode(bottomSheet.querySelector("#generatedQr"), {
-      text: payload,
-      width: 220,
-      height: 220,
-      correctLevel: QRCode.CorrectLevel.M
-    });
-  } else {
-    bottomSheet.querySelector("#generatedQr").innerHTML = '<span class="eyebrow">QR library unavailable</span>';
-  }
-}
-
-async function setCashInRail(name) {
-  if (!name) return;
-  state.selectedRail = name;
-  document.querySelectorAll("#railPicker .rail-chip").forEach(chip => {
-    const selected = chip.dataset.rail === name;
-    chip.classList.toggle("selected", selected);
-    chip.setAttribute("aria-pressed", String(selected));
-  });
-  const label = document.getElementById("selectedRailName");
-  if (label) label.textContent = name;
-}
-
-function applyScannedQr(rawValue) {
-  let value;
-  try {
-    value = JSON.parse(rawValue);
-  } catch (_) {
-    return false;
-  }
-  if (!value || typeof value !== "object") return false;
-  if (value.rail) setCashInRail(String(value.rail));
-  if (value.amount) {
-    state.cashInAmount = Number(value.amount) || 0;
-    const input = document.getElementById("cashInAmount");
-    if (input) input.value = state.cashInAmount.toLocaleString("en-PH");
-    document.querySelectorAll("#cashInChips [data-amount]").forEach(chip => {
-      const active = Number(chip.dataset.amount) === state.cashInAmount;
-      chip.classList.toggle("active", active);
-      chip.setAttribute("aria-pressed", String(active));
-    });
-    updateCashIn();
-  }
-  return true;
-}
-
-async function openQrScanner() {
+async function openQrScanner(onScan) {
   openModal(`
     <div class="sheet-header"><div><h3>Scan QR</h3><span class="eyebrow">Use phone camera</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="qr-scanner">
@@ -828,12 +1769,32 @@ async function openQrScanner() {
 
     let running = true;
     state.qrScannerStop = () => { running = false; };
-    const finish = rawValue => {
-      const applied = applyScannedQr(rawValue);
-      status.textContent = applied ? "QR detected" : "QR code is not a Ledgerly code.";
-      if (!applied) return;
-      stopQrScanner();
-      showToast("QR code scanned");
+    let processing = false;
+    let lastScanned = "";
+    const finish = async rawValue => {
+      if (processing || rawValue === lastScanned) return;
+      processing = true;
+      lastScanned = rawValue;
+      let outcome;
+      try {
+        outcome = await onScan(rawValue);
+      } catch (error) {
+        status.textContent = error.message || "Could not use that QR.";
+        processing = false;
+        window.setTimeout(() => { lastScanned = ""; }, 1000);
+        return;
+      }
+      const accepted = outcome === true || Boolean(outcome?.accepted);
+      status.textContent = typeof outcome === "object" && outcome?.message
+        ? outcome.message
+        : accepted ? "QR detected" : "QR code not recognized.";
+      if (!accepted) {
+        processing = false;
+        window.setTimeout(() => { lastScanned = ""; }, 1000);
+        return;
+      }
+      stopQrCamera();
+      showToast(typeof outcome === "object" && outcome?.message ? outcome.message : "QR code scanned");
     };
 
     if ("BarcodeDetector" in window) {
@@ -843,7 +1804,9 @@ async function openQrScanner() {
         try {
           const codes = await detector.detect(video);
           if (codes.length && running) return finish(codes[0].rawValue);
-        } catch (_) {}
+        } catch {
+          status.textContent = "Could not read QR. Keep it steady in view and try again.";
+        }
         requestAnimationFrame(scan);
       };
       scan();
@@ -853,7 +1816,7 @@ async function openQrScanner() {
     if (typeof window.jsQR === "function") {
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d", { willReadFrequently: true });
-      status.textContent = "Camera ready. Point at a Ledgerly QR.";
+      status.textContent = "Camera ready. Point at a QR code.";
       const scan = () => {
         if (!running) return;
         if (context && video.readyState >= 2 && video.videoWidth) {
@@ -861,7 +1824,7 @@ async function openQrScanner() {
           canvas.height = video.videoHeight;
           context.drawImage(video, 0, 0, canvas.width, canvas.height);
           const image = context.getImageData(0, 0, canvas.width, canvas.height);
-          const code = window.jsQR(image.data, image.width, image.height, { inversionAttempts: "dontInvert" });
+          const code = window.jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
           if (code?.data) return finish(code.data);
         }
         requestAnimationFrame(scan);
@@ -878,136 +1841,34 @@ async function openQrScanner() {
 }
 
 function stopQrScanner() {
-  if (state.qrScannerStop) state.qrScannerStop();
-  if (state.qrStream) state.qrStream.getTracks().forEach(track => track.stop());
-  state.qrStream = null;
+  stopQrCamera();
   closeModal();
 }
 
-function openTopUp() {
-  openModal(`
-    <div class="sheet-header"><div><h3>Top-Up Merchant Float</h3><span class="eyebrow">ShopeePay • Low balance</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <div class="field" style="margin-bottom:12px"><label>Funding Source</label><div class="chip-row" id="fundingSources">
-      <button class="chip active" data-funding-source="BPI"><strong>BPI</strong></button>
-    </div><div class="input-wrap" style="margin-top:8px">${icon("account_balance")}<strong id="fundingSourceName" style="font-size:12px">BPI Merchant Checking (*9941)</strong><span class="eyebrow" id="fundingSourceMode" style="margin-left:auto">Connected</span></div></div>
-    <div class="field"><label>Top-Up Amount</label><div class="chip-row" id="topUpAmounts">${[5000,10000,20000].map((v,i) => `<button class="chip ${i === 1 ? "active" : ""}" data-topup-amount="${v}">${peso(v).replace(".00","")}</button>`).join("")}</div></div>
-    <div class="summary-card card" style="margin:12px 0"><div class="summary-line"><span>Current Balance</span><strong>₱11,000.00</strong></div><div class="summary-line total"><span>After Top-Up</span><strong style="color:#006f66">₱21,000.00</strong></div></div>
-    <button class="button primary" style="width:100%" id="confirmTopUp">${icon("bolt")} Load ₱10,000 Float</button>
-  `);
-  let topUpAmount = 10000;
-  bottomSheet.querySelectorAll("[data-funding-source]").forEach(button => button.addEventListener("click", () => {
-    bottomSheet.querySelectorAll("[data-funding-source]").forEach(item => item.classList.remove("active"));
-    button.classList.add("active");
-    const source = button.dataset.fundingSource;
-    const name = bottomSheet.querySelector("#fundingSourceName");
-    const mode = bottomSheet.querySelector("#fundingSourceMode");
-    if (source === "BPI") {
-      name.textContent = "BPI Merchant Checking (*9941)";
-      mode.textContent = "Connected";
-    } else {
-      name.textContent = `${source} Demo Account`;
-      mode.textContent = "Demo";
-    }
-  }));
-  bottomSheet.querySelectorAll("[data-topup-amount]").forEach(button => button.addEventListener("click", () => {
-    bottomSheet.querySelectorAll("[data-topup-amount]").forEach(item => item.classList.remove("active"));
-    button.classList.add("active");
-    topUpAmount = Number(button.dataset.topupAmount);
-    bottomSheet.querySelector(".summary-line.total strong").textContent = peso(11000 + topUpAmount);
-    bottomSheet.querySelector("#confirmTopUp").innerHTML = `${icon("bolt")} Load ${peso(topUpAmount).replace(".00","")} Float`;
-  }));
-  enableHorizontalDrag();
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelector("#confirmTopUp").addEventListener("click", () => {
-    fetch("/api/topup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rail: "ShopeePay", amount: topUpAmount })
-    }).then(async response => {
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Top-up failed.");
-      closeModal();
-      showToast(`${peso(topUpAmount).replace(".00","")} ShopeePay top-up completed`);
-    }).catch(error => showToast(error.message));
-  });
-}
-
-function enableHorizontalDrag() {
-  document.querySelectorAll(".rail-picker").forEach(container => {
-    if (container.dataset.dragBound === "true") return;
-    container.dataset.dragBound = "true";
-    let dragging = false;
-    let startX = 0;
-    let startScroll = 0;
-
-    container.addEventListener("pointerdown", event => {
-      if (event.pointerType === "touch") return;
-      dragging = true;
-      startX = event.clientX;
-      startScroll = container.scrollLeft;
-      container.classList.add("dragging");
-      container.setPointerCapture(event.pointerId);
-    });
-    container.addEventListener("pointermove", event => {
-      if (!dragging) return;
-      container.scrollLeft = startScroll - (event.clientX - startX);
-    });
-    container.addEventListener("pointerup", event => {
-      dragging = false;
-      container.classList.remove("dragging");
-      if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
-    });
-    container.addEventListener("pointercancel", () => {
-      dragging = false;
-      container.classList.remove("dragging");
-    });
-  });
+function stopQrCamera() {
+  if (state.qrScannerStop) state.qrScannerStop();
+  state.qrScannerStop = null;
+  if (state.qrStream) state.qrStream.getTracks().forEach(track => track.stop());
+  state.qrStream = null;
 }
 
 function openNotifications() {
   openModal(`
-    <div class="sheet-header"><div><h3>Notifications</h3><span class="eyebrow">3 recent updates</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="sheet-header"><div><h3>Notifications</h3><span class="eyebrow">Wallet updates</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="ledger-preview">
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon" style="color:#d97706;background:#fff7ed">${icon("warning")}</div><div class="feed-main"><strong>ShopeePay float is low</strong><span>Current balance is ₱11,000.00</span></div></div></article>
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("sync")}</div><div class="feed-main"><strong>Ledger synced</strong><span>All transactions are up to date</span></div></div></article>
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("phone_iphone")}</div><div class="feed-main"><strong>Mobile POS ready</strong><span>Ledgerly is active on this device</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("sync")}</div><div class="feed-main"><strong>Balance sync</strong><span>Open Sync balance to scan a GCash screenshot, paste the amount, or type it.</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("phone_iphone")}</div><div class="feed-main"><strong>GCash handoff</strong><span>Ledgerly cannot verify payments made in the GCash app.</span></div></div></article>
     </div>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-}
-
-function openRailManager() {
-  openModal(`
-    <div class="sheet-header"><div><h3>Manage Connected Rails</h3><span class="eyebrow">6 merchant accounts</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <div class="ledger-preview">
-      ${["GCash", "Maya", "GrabPay", "ShopeePay", "GoTyme", "MariBank"].map(name => `<article class="feed-card"><div class="feed-left"><div class="rail-logo">${name === "GoTyme" ? "GT" : name === "MariBank" ? "MB" : name[0]}</div><div class="feed-main"><strong>${name}</strong><span>${name === "GoTyme" || name === "MariBank" ? "Demo account • registration pending" : "Connected • instant settlement"}</span></div></div><button class="button small" data-manage-rail="${name}">Manage</button></article>`).join("")}
-    </div>
-  `);
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelectorAll("[data-manage-rail]").forEach(button => button.addEventListener("click", () => openRailTransfer(button.dataset.manageRail)));
-}
-
-function openRailTransfer(name) {
-  openModal(`
-    <div class="sheet-header"><div><h3>${name} Rail</h3><span class="eyebrow">Float transfer</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    ${name === "GoTyme" || name === "MariBank" ? `<div class="demo-login" style="margin-bottom:12px"><strong>Demo account</strong><br>${name} live bank registration requires provider credentials and approval.</div>` : ""}
-    <div class="field"><label>Transfer Amount</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="railTransferAmount" inputmode="numeric" value="5,000"></div></div>
-    <div class="field" style="margin-top:12px"><label>Destination</label><div class="input-wrap">${icon("account_balance")}<strong style="font-size:12px">BPI Merchant Checking (*9941)</strong></div></div>
-    <button class="button primary" style="width:100%;margin-top:14px" id="confirmRailTransfer">${icon("swap_horiz")} Confirm Transfer</button>
-  `);
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelector("#confirmRailTransfer").addEventListener("click", () => {
-    closeModal();
-    showToast(`${name} transfer submitted`);
-  });
 }
 
 function openDateSelector() {
   openModal(`
     <div class="sheet-header"><div><h3>Report Date Range</h3><span class="eyebrow">Choose the period to report</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="date-range-fields">
-      <div class="field"><label for="reportFromDate">From date</label><input class="bank-select" id="reportFromDate" type="date" value="${state.ledgerFrom}" required></div>
-      <div class="field"><label for="reportToDate">To date</label><input class="bank-select" id="reportToDate" type="date" value="${state.ledgerTo}" required></div>
+      <div class="field"><label for="reportFromDate">From date</label><input class="date-input" id="reportFromDate" type="date" value="${state.ledgerFrom}" required></div>
+      <div class="field"><label for="reportToDate">To date</label><input class="date-input" id="reportToDate" type="date" value="${state.ledgerTo}" required></div>
     </div>
     <button class="button primary" style="width:100%;margin-top:14px" id="applyReportDate">${icon("assessment")} Show Report</button>
   `);
@@ -1085,6 +1946,7 @@ function openAuthenticatedApp(user) {
   document.querySelector(".app-shell").classList.remove("signed-out");
   bindShell();
   render("dashboard");
+  consumePendingShare();
 }
 
 function showRegistration() {
@@ -1353,31 +2215,201 @@ function showTwoFactorEnrollment(secret, uri, recoveryCodes) {
   });
 }
 
-async function openAccountCenter() {
-  let accounts = [];
-  let accountLoadError = "";
-  try {
-    const response = await fetch("/api/bank-accounts");
-    if (!response.ok) throw new Error("Could not load bound bank accounts.");
-    accounts = await response.json();
-  } catch (error) {
-    accountLoadError = error.message || "Could not load bound bank accounts.";
-  }
+function feeTierRowMarkup(tier, index, tiers) {
+  const last = index === tiers.length - 1;
+  return `<div class="fee-tier" data-tier-index="${index}">
+    <div class="fee-tier-head">
+      ${last
+        ? `<strong>No upper limit</strong>`
+        : `<label class="field-label" for="feeUpTo${index}">Amount up to</label>
+           <div class="input-wrap"><span class="currency">PHP</span><input id="feeUpTo${index}" data-fee-upto inputmode="decimal" autocomplete="off" value="${tier.upTo}"></div>`}
+      ${tiers.length > 1 ? `<button class="icon-button fee-remove" type="button" data-fee-remove="${index}" aria-label="Remove this fee tier">${icon("delete")}</button>` : ""}
+    </div>
+    <div class="fee-tier-range" data-fee-range></div>
+    <div class="fee-tier-body">
+      <select data-fee-mode aria-label="Fee type">
+        <option value="fixed"${tier.mode === "fixed" ? " selected" : ""}>Fixed peso</option>
+        <option value="percent"${tier.mode === "percent" ? " selected" : ""}>Percent</option>
+      </select>
+      <div class="input-wrap"><input id="feeValue${index}" data-fee-value inputmode="decimal" autocomplete="off" aria-label="Fee amount" value="${tier.value}"><span class="currency" data-fee-unit>${tier.mode === "percent" ? "%" : "PHP"}</span></div>
+    </div>
+  </div>`;
+}
 
-  const accountRows = accounts.length ? accounts.map(account => `
-    <article class="bank-account-row">
-      <div class="bank-account-icon">${icon("account_balance")}</div>
-      <div class="bank-account-main">
-        <div class="bank-account-name">${escapeHtml(account.bank_name)} <span class="eyebrow">${account.is_default ? "Default" : ""}</span></div>
-        <span>${escapeHtml(account.account_name)} • ${escapeHtml(account.account_number_masked)}</span>
-        <span class="bank-status ${account.status === "verified" ? "verified" : ""}">${account.status}</span>
-      </div>
-      <div class="bank-account-actions">
-        ${account.is_default ? "" : `<button class="icon-button" data-bank-default="${account.id}" aria-label="Set as default">${icon("check_circle")}</button>`}
-        <button class="icon-button" data-bank-remove="${account.id}" aria-label="Remove bank account">${icon("delete")}</button>
-      </div>
-    </article>
-  `).join("") : '<div class="demo-login">No bank accounts bound yet.</div>';
+function readFeeTiersFromForm() {
+  const rows = Array.from(bottomSheet.querySelectorAll("[data-tier-index]"));
+  return rows.map((row, index) => {
+    const last = index === rows.length - 1;
+    return {
+      upTo: last ? null : Number(String(row.querySelector("[data-fee-upto]")?.value || "").replace(/[^\d.]/g, "")) || 0,
+      mode: row.querySelector("[data-fee-mode]")?.value === "percent" ? "percent" : "fixed",
+      value: Number(String(row.querySelector("[data-fee-value]")?.value || "").replace(/[^\d.]/g, "")) || 0
+    };
+  });
+}
+
+function feeDraftRules() {
+  return window.LedgerlyFees.normalizeRules({
+    tiers: readFeeTiersFromForm(),
+    roundPercent: document.getElementById("feeRoundPercent")?.checked !== false
+  });
+}
+
+function foldFeeAmount(value) {
+  const number = Number(String(value || "").replace(/[^\d.]/g, ""));
+  return Number.isFinite(number) ? number : 0;
+}
+
+function feeTierRows() {
+  return Array.from(bottomSheet.querySelectorAll("[data-tier-index]"));
+}
+
+function refreshFeeRanges() {
+  const rows = feeTierRows();
+  let previous = 0;
+  rows.forEach((row, index) => {
+    const last = index === rows.length - 1;
+    const upTo = last ? null : foldFeeAmount(row.querySelector("[data-fee-upto]")?.value);
+    const range = row.querySelector("[data-fee-range]");
+    if (range) {
+      if (last) range.textContent = previous > 0 ? `Applies above ${peso(previous)}` : "Applies to any amount";
+      else range.textContent = `Applies ${peso(previous)} – ${peso(upTo)}`;
+    }
+    if (!last) previous = upTo;
+  });
+}
+
+function refreshFeeUnits() {
+  feeTierRows().forEach(row => {
+    const unit = row.querySelector("[data-fee-unit]");
+    if (unit) unit.textContent = row.querySelector("[data-fee-mode]")?.value === "percent" ? "%" : "PHP";
+  });
+}
+
+function updateFeePreview() {
+  refreshFeeRanges();
+  refreshFeeUnits();
+  const result = document.getElementById("feePreviewResult");
+  const amount = Number(String(document.getElementById("feePreviewAmount")?.value || "").replace(/[^\d.]/g, "")) || 0;
+  const normalized = feeDraftRules();
+  if (!result) return;
+  if (normalized.error) {
+    result.textContent = "—";
+    return;
+  }
+  result.textContent = amount > 0 ? peso(window.LedgerlyFees.computeFee(normalized.rules, amount)) : "—";
+}
+
+function renderFeeTiers(tiers) {
+  const container = document.getElementById("feeTiers");
+  if (!container) return;
+  container.innerHTML = tiers.map((tier, index) => feeTierRowMarkup(tier, index, tiers)).join("");
+  container.querySelectorAll("[data-fee-remove]").forEach(button => {
+    button.addEventListener("click", () => {
+      const current = readFeeTiersFromForm();
+      current.splice(Number(button.dataset.feeRemove), 1);
+      if (current.length) current[current.length - 1].upTo = null;
+      renderFeeTiers(current);
+    });
+  });
+  container.querySelectorAll("[data-fee-upto], [data-fee-value], [data-fee-mode]").forEach(input => {
+    input.addEventListener("input", updateFeePreview);
+    input.addEventListener("change", updateFeePreview);
+  });
+  updateFeePreview();
+}
+
+function openFeeSettings() {
+  const rules = window.LedgerlyFees.normalizeRules(currentFeeRules()).rules;
+  openModal(`
+    <div class="sheet-header"><div><h3>Service fees</h3><span class="eyebrow">Cash-in and cash-out</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">Each tier covers an amount range: “Amount up to” closes a tier, and the last tier covers everything above it. Pick a fixed peso or a percentage; the cashier can still change the exact fee on a transaction.</p>
+    <div class="fee-tiers" id="feeTiers"></div>
+    <button class="button" type="button" id="addFeeTier" style="width:100%;margin-top:8px">${icon("add_circle")} Add a tier</button>
+    <label class="toggle-row" style="margin-top:12px"><input type="checkbox" id="feeRoundPercent"${rules.roundPercent !== false ? " checked" : ""}> Round percentage fees to the nearest peso</label>
+    <div class="fee-preview">
+      <div class="input-wrap"><span class="currency">PHP</span><input id="feePreviewAmount" inputmode="decimal" autocomplete="off" placeholder="Try an amount" aria-label="Preview amount"></div>
+      <strong id="feePreviewResult">—</strong>
+    </div>
+    <p class="login-error" id="feeError" aria-live="polite"></p>
+    <div class="sheet-actions">
+      <button class="button" type="button" data-close>${icon("close")} Cancel</button>
+      <button class="button primary" type="button" id="saveFeeSettings">${icon("check_circle")} Save fees</button>
+    </div>
+  `);
+  bottomSheet.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", closeModal));
+  renderFeeTiers(rules.tiers.map(tier => ({ ...tier })));
+  document.getElementById("addFeeTier").addEventListener("click", () => {
+    const current = readFeeTiersFromForm();
+    const previousUpTo = current.length > 1 ? current[current.length - 2].upTo : 500;
+    const nextUpTo = Math.max(1000, (Number(previousUpTo) || 0) + 500);
+    current.splice(current.length - 1, 0, { upTo: nextUpTo, mode: "fixed", value: 0 });
+    renderFeeTiers(current);
+  });
+  document.getElementById("feeRoundPercent").addEventListener("change", updateFeePreview);
+  document.getElementById("feePreviewAmount").addEventListener("input", updateFeePreview);
+  document.getElementById("saveFeeSettings").addEventListener("click", saveFeeSettings);
+}
+
+async function saveFeeSettings() {
+  const error = document.getElementById("feeError");
+  const button = document.getElementById("saveFeeSettings");
+  const normalized = feeDraftRules();
+  if (normalized.error) {
+    error.textContent = normalized.error;
+    return;
+  }
+  if (navigator.onLine === false) {
+    error.textContent = "You are offline. Reconnect to save your fee rules.";
+    return;
+  }
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const response = await fetch("/api/fees", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(normalized.rules)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not save your fee rules.");
+    if (state.wallet) state.wallet.feeRules = data.feeRules;
+    const activeView = document.querySelector(".nav-item.active")?.dataset.view || "dashboard";
+    closeModal();
+    showToast("Service fee rules saved");
+    if (activeView === "cash-in" || activeView === "cash-out") render(activeView);
+    else openAccountCenter();
+  } catch (saveError) {
+    error.textContent = saveError.message || "Could not save your fee rules.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function openAccountCenter() {
+  let walletLoadError = "";
+  if (!state.wallet) {
+    try {
+      const response = await fetch("/api/wallet");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load your GCash wallet.");
+      state.wallet = data.wallet;
+    } catch (error) {
+      walletLoadError = error.message || "Could not load your GCash wallet.";
+    }
+  }
+  const wallet = state.wallet;
+  const walletRow = wallet
+    ? `<article class="wallet-row">
+        <div class="wallet-row-icon">${icon(wallet.hasQr ? "qr_code_2" : "account_balance_wallet")}</div>
+        <div class="wallet-row-main">
+          <div class="wallet-row-name">GCash <span class="eyebrow">${wallet.hasQr ? "QR saved" : "No QR yet"}</span></div>
+          <span>${escapeHtml(wallet.displayName || "Account name not saved")}</span>
+          <span>${escapeHtml(wallet.mobile || "GCash number not saved")}</span>
+        </div>
+        <div class="wallet-row-balance">${state.hideBalances ? "₱•••" : peso((wallet.balanceCents || 0) / 100)}</div>
+      </article>`
+    : `<div class="${walletLoadError ? "login-error" : "demo-login"}">${escapeHtml(walletLoadError || "No GCash wallet saved yet.")}</div>`;
 
   openModal(`
     <div class="sheet-header">
@@ -1401,8 +2433,10 @@ async function openAccountCenter() {
     <div id="recoveryCodesPanel"></div>
     <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
     <p class="auth-help app-version">Ledgerly ${APP_VERSION} · Cloudflare Workers</p>
-    <div class="section-title" style="margin:14px 0 8px"><h3>Bound Bank Accounts</h3><button class="text-button" id="addBankAccount">+ Add Bank</button></div>
-    <div class="bank-account-list">${accountLoadError ? `<div class="login-error">${escapeHtml(accountLoadError)}</div>` : accountRows}</div>
+    <div class="section-title" style="margin:14px 0 8px"><h3>GCash wallet</h3><button class="text-button" id="editWalletFromCenter">Edit ›</button></div>
+    <div class="wallet-list">${walletRow}</div>
+    <div class="section-title" style="margin:14px 0 8px"><h3>Service fees</h3><button class="text-button" id="editFeesFromCenter">Edit ›</button></div>
+    <div class="fee-summary" id="feeSummary">${escapeHtml(feeRulesSummary())}</div>
     <button class="button" style="width:100%;margin-top:14px" id="logoutAllButton">${icon("devices")} Sign out all devices</button>
     <button class="button" style="width:100%;margin-top:8px" id="logoutButton">${icon("logout")} Sign out</button>
   `);
@@ -1410,6 +2444,8 @@ async function openAccountCenter() {
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   bottomSheet.querySelector("#editProfileButton").addEventListener("click", openProfileEditor);
   bottomSheet.querySelector("#changePasswordButton").addEventListener("click", openPasswordChange);
+  bottomSheet.querySelector("#editWalletFromCenter").addEventListener("click", openWalletSettings);
+  bottomSheet.querySelector("#editFeesFromCenter").addEventListener("click", openFeeSettings);
   bottomSheet.querySelector("#recoveryCodesButton").addEventListener("click", async () => {
     const panel = document.getElementById("recoveryCodesPanel");
     try {
@@ -1424,14 +2460,16 @@ async function openAccountCenter() {
   });
   bottomSheet.querySelector("#resetTwoFactorButton").addEventListener("click", openTwoFactorReset);
   fetch("/api/me/recovery-codes")
-    .then(response => (response.ok ? response.json() : null))
+    .then(response => {
+      if (!response.ok) throw new Error("Could not load recovery-code status.");
+      return response.json();
+    })
     .then(data => {
       const button = document.getElementById("recoveryCodesButton");
-      if (!button || !data || typeof data.recoveryCodesRemaining !== "number") return;
+      if (!button || typeof data.recoveryCodesRemaining !== "number") return;
       button.innerHTML = `${icon("verified_user")} Backup recovery codes · ${data.recoveryCodesRemaining} unused`;
     })
-    .catch(() => {});
-  bottomSheet.querySelector("#addBankAccount").addEventListener("click", openAddBankAccount);
+    .catch(error => showToast(error.message || "Could not load recovery-code status."));
   bottomSheet.querySelector("#logoutButton").addEventListener("click", async () => {
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
@@ -1455,24 +2493,6 @@ async function openAccountCenter() {
       showToast(error.message || "Could not sign out other devices");
     }
   });
-  bottomSheet.querySelectorAll("[data-bank-default]").forEach(button => button.addEventListener("click", async () => {
-    const response = await fetch(`/api/bank-accounts/${button.dataset.bankDefault}/default`, { method: "POST" });
-    if (response.ok) {
-      closeModal();
-      showToast("Default bank account updated");
-    } else {
-      showToast("Could not update default account");
-    }
-  }));
-  bottomSheet.querySelectorAll("[data-bank-remove]").forEach(button => button.addEventListener("click", async () => {
-    const response = await fetch(`/api/bank-accounts/${button.dataset.bankRemove}/remove`, { method: "POST" });
-    if (response.ok) {
-      closeModal();
-      showToast("Bank account removed");
-    } else {
-      showToast("Could not remove bank account");
-    }
-  }));
 }
 
 function openProfileEditor() {
@@ -1541,48 +2561,6 @@ function openPasswordChange() {
       showToast("Password updated. Other sessions were signed out.");
     } catch (passwordError) {
       error.textContent = passwordError.message || "Could not update password.";
-    }
-  });
-}
-
-function openAddBankAccount() {
-  openModal(`
-    <div class="sheet-header">
-      <div><h3>Bind Bank Account</h3><span class="eyebrow">Account setup</span></div>
-      <button class="sheet-close" data-close>${icon("close")}</button>
-    </div>
-    <form id="bankAccountForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
-      <div class="field"><label>Bank</label><select class="bank-select" id="bankName" required>
-        <option value="">Select bank</option>
-        <option>BPI</option><option>GoTyme</option><option>MariBank</option><option>BDO</option><option>Metrobank</option><option>UnionBank</option><option>RCBC</option><option>Other</option>
-      </select></div>
-      <div class="field"><label>Account Name</label><div class="input-wrap"><input id="bankAccountName" placeholder="Name shown on account" required></div></div>
-      <div class="field"><label>Account Number</label><div class="input-wrap"><input id="bankAccountNumber" inputmode="numeric" autocomplete="off" placeholder="Enter account number" required></div></div>
-      <div class="field"><label>Account Type</label><select class="bank-select" id="bankAccountType"><option>Checking</option><option>Merchant Checking</option><option>Savings</option></select></div>
-      <div class="demo-login">Demo binding is stored locally. Live funds and ownership verification require an approved bank or Open Finance integration.</div>
-      <button class="button primary" type="submit">${icon("link")} Bind Account</button>
-    </form>
-  `);
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelector("#bankAccountForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    try {
-      const response = await fetch("/api/bank-accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bankName: document.getElementById("bankName").value,
-          accountName: document.getElementById("bankAccountName").value,
-          accountNumber: document.getElementById("bankAccountNumber").value,
-          accountType: document.getElementById("bankAccountType").value
-        })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not bind bank account.");
-      closeModal();
-      showToast(`${data.bankName} account bound`);
-    } catch (error) {
-      showToast(error.message);
     }
   });
 }
@@ -1672,5 +2650,8 @@ fetch("/api/me")
     document.querySelector(".app-shell").classList.remove("signed-out");
     bindShell();
     render("dashboard");
+    handleSharedBalanceOnLoad();
   })
   .catch(showLogin);
+
+handleGcashLaunchResult();

@@ -19,10 +19,9 @@ const wranglerEntry = join(dirname(fileURLToPath(import.meta.url)), "..", "node_
 // Order matters: parents before children.
 const TABLES = [
   "users",
-  "user_rail_balances",
+  "gcash_wallets",
   "recovery_codes",
   "sessions",
-  "bank_accounts",
   "transactions"
 ];
 

@@ -8,14 +8,9 @@ const SESSION_TTL_SECONDS = 24 * 60 * 60;
 const DEMO_EMAIL = "cashier@ledgerly.local";
 // Cloudflare's WebCrypto rejects PBKDF2 iteration counts above 100,000.
 const PBKDF2_ITERATIONS = 100000;
-const RAILS = [
-  ["GCash", 10000000],
-  ["Maya", 10000000],
-  ["GrabPay", 5000000],
-  ["ShopeePay", 1500000],
-  ["GoTyme", 5000000],
-  ["MariBank", 5000000]
-];
+const QR_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_QR_IMAGE_LENGTH = 700000;
+const MAX_WALLET_BALANCE_CENTS = 100000000000;
 
 /* ---------- small utilities ---------- */
 
@@ -329,7 +324,7 @@ const CONTENT_SECURITY_POLICY = [
   "form-action 'self'",
   "frame-ancestors 'none'",
   "object-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data: blob:",
@@ -467,10 +462,8 @@ app.post("/api/auth/register", async c => {
           INSERT INTO users (name, email, phone, password_hash, role, totp_secret)
           VALUES (?, ?, ?, ?, 'cashier', ?)
         `).bind(name, email, phone, passwordHash, secret),
-        ...RAILS.map(([rail, limit]) => c.env.DB.prepare(`
-          INSERT INTO user_rail_balances (user_id, name, balance_cents, limit_cents)
-          SELECT id, ?, 0, ? FROM users WHERE email = ?
-        `).bind(rail, limit, email))
+        c.env.DB.prepare("INSERT INTO gcash_wallets (user_id) SELECT id FROM users WHERE email = ?")
+          .bind(email)
       ]);
     }
   } catch (error) {
@@ -653,91 +646,202 @@ app.post("/api/auth/logout-all", requireAuth, async c => {
   return c.json({ ok: true });
 });
 
-/* ---------- bank accounts ---------- */
+/* ---------- GCash wallet ---------- */
 
-app.get("/api/bank-accounts", requireAuth, async c => {
-  const { results } = await c.env.DB.prepare(`
-    SELECT id, bank_name, account_name, account_number, account_type, status, is_default, created_at
-    FROM bank_accounts
-    WHERE user_id = ?
-    ORDER BY is_default DESC, id DESC
-  `).bind(c.get("user").id).all();
-  return c.json((results || []).map(row => ({
-    ...row,
-    account_number_masked: row.account_number.length > 4
-      ? `*${row.account_number.slice(-4)}`
-      : `*${row.account_number}`
-  })));
+// Mirror of public/fee-rules.js so the server can validate what the client
+// saves. Fees are only defaults: the cashier can override the exact amount on
+// each transaction.
+const DEFAULT_FEE_RULES = {
+  tiers: [
+    { upTo: 500, mode: "fixed", value: 5 },
+    { upTo: null, mode: "fixed", value: 10 }
+  ],
+  roundPercent: true
+};
+
+const MAX_FEE_TIERS = 12;
+
+function feeNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function normalizeFeeRules(input) {
+  const source = input && typeof input === "object" ? input : {};
+  const rawTiers = Array.isArray(source.tiers) ? source.tiers : DEFAULT_FEE_RULES.tiers;
+  if (!rawTiers.length) return { error: "Add at least one fee tier." };
+  if (rawTiers.length > MAX_FEE_TIERS) return { error: `Use ${MAX_FEE_TIERS} fee tiers or fewer.` };
+
+  const tiers = [];
+  for (let index = 0; index < rawTiers.length; index++) {
+    const raw = rawTiers[index] && typeof rawTiers[index] === "object" ? rawTiers[index] : {};
+    const last = index === rawTiers.length - 1;
+    const mode = raw.mode === "percent" ? "percent" : "fixed";
+    const value = feeNumber(raw.value);
+    if (value === null || value < 0) return { error: "Enter a fee of zero or more." };
+    if (mode === "percent" && value > 100) return { error: "A percentage fee must be 100% or less." };
+    let upTo = null;
+    if (!last) {
+      upTo = feeNumber(raw.upTo);
+      if (upTo === null || upTo <= 0) return { error: "Each tier needs an amount greater than zero." };
+      if (tiers.length && upTo <= tiers[tiers.length - 1].upTo) {
+        return { error: "Tier amounts must increase from top to bottom." };
+      }
+    }
+    tiers.push({
+      upTo: last ? null : Number(upTo.toFixed(2)),
+      mode,
+      value: Number(value.toFixed(2))
+    });
+  }
+  return {
+    rules: {
+      tiers,
+      roundPercent: source.roundPercent !== false
+    }
+  };
+}
+
+function feeRulesFromRow(row) {
+  if (!row || !row.fee_rules) return DEFAULT_FEE_RULES;
+  try {
+    const parsed = normalizeFeeRules(JSON.parse(row.fee_rules));
+    return parsed.error ? DEFAULT_FEE_RULES : parsed.rules;
+  } catch {
+    return DEFAULT_FEE_RULES;
+  }
+}
+
+// Mirrors computeFee in public/fee-rules.js so the export can compare the fee
+// that was charged with the fee the current tiers would charge.
+function matchingFeeTier(rules, amount) {
+  const active = rules && Array.isArray(rules.tiers) && rules.tiers.length ? rules : DEFAULT_FEE_RULES;
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  let previous = 0;
+  for (let index = 0; index < active.tiers.length; index++) {
+    const tier = active.tiers[index];
+    const last = index === active.tiers.length - 1;
+    if (last || value <= tier.upTo) return { tier, index, previous, last };
+    previous = tier.upTo;
+  }
+  return null;
+}
+
+function computeFeeForRules(rules, amount) {
+  const match = matchingFeeTier(rules, amount);
+  if (!match) return 0;
+  const value = Number(amount);
+  const { tier } = match;
+  let fee = tier.mode === "percent" ? value * (tier.value / 100) : tier.value;
+  const active = rules && Array.isArray(rules.tiers) && rules.tiers.length ? rules : DEFAULT_FEE_RULES;
+  if (tier.mode === "percent" && active.roundPercent !== false) fee = Math.round(fee);
+  return Math.max(0, Number(fee.toFixed(2)));
+}
+
+function feeTierRangeLabel(match) {
+  if (!match) return "";
+  const { tier, index, previous, last } = match;
+  if (last) return previous > 0 ? `Above ₱${previous}` : "Any amount";
+  return index === 0 ? `Up to ₱${tier.upTo}` : `₱${previous} – ₱${tier.upTo}`;
+}
+
+function publicWallet(row) {
+  if (!row) return null;
+  return {
+    displayName: row.display_name,
+    mobile: row.mobile,
+    balanceCents: row.balance_cents,
+    balanceSyncedAt: row.balance_synced_at,
+    hasQr: Boolean(row.qr_data),
+    feeRules: feeRulesFromRow(row)
+  };
+}
+
+function loadWallet(db, userId) {
+  return db.prepare("SELECT * FROM gcash_wallets WHERE user_id = ?").bind(userId).first();
+}
+
+app.get("/api/wallet", requireAuth, async c => {
+  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  return c.json({ wallet: publicWallet(wallet) });
 });
 
-app.post("/api/bank-accounts", requireAuth, async c => {
+app.get("/api/wallet/qr", requireAuth, async c => {
+  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  if (!wallet || !wallet.qr_data) return c.json({ error: "No GCash QR saved yet." }, 404);
+  return c.json({ qr: wallet.qr_data });
+});
+
+app.post("/api/wallet", requireAuth, async c => {
   const body = await readBody(c);
-  const bankName = String(body.bankName || "").trim();
-  const accountName = String(body.accountName || "").trim();
-  const accountNumber = String(body.accountNumber || "").replace(/\D/g, "");
-  const accountType = String(body.accountType || "Checking").trim();
-  if (!bankName || !accountName || accountNumber.length < 6) {
-    return c.json({ error: "Enter a valid bank, account name, and account number." }, 400);
+  const displayName = String(body.displayName || "").trim();
+  const mobile = String(body.mobile || "").trim();
+  const qr = body.qr === undefined || body.qr === null ? null : String(body.qr);
+  if (!displayName || displayName.length > 60) {
+    return c.json({ error: "Enter the name on your GCash account." }, 400);
+  }
+  if (mobile.length > 30) {
+    return c.json({ error: "Enter a valid GCash number." }, 400);
+  }
+  if (qr && (!QR_IMAGE_PATTERN.test(qr) || qr.length > MAX_QR_IMAGE_LENGTH)) {
+    return c.json({ error: "Upload a PNG, JPEG or WebP image of your GCash QR." }, 400);
   }
   const userId = c.get("user").id;
-  const duplicate = await c.env.DB.prepare(
-    "SELECT id FROM bank_accounts WHERE user_id = ? AND bank_name = ? AND account_number = ?"
-  ).bind(userId, bankName, accountNumber).first();
-  if (duplicate) return c.json({ error: "This bank account is already bound." }, 409);
-
-  const count = await c.env.DB.prepare("SELECT COUNT(*) AS count FROM bank_accounts WHERE user_id = ?")
-    .bind(userId).first();
-  const result = await c.env.DB.prepare(`
-    INSERT INTO bank_accounts (user_id, bank_name, account_name, account_number, account_type, status, is_default)
-    VALUES (?, ?, ?, ?, ?, 'pending', ?)
-  `).bind(userId, bankName, accountName, accountNumber, accountType, count.count === 0 ? 1 : 0).run();
-  return c.json({
-    id: result.meta.last_row_id,
-    bankName,
-    accountName,
-    accountNumberMasked: `*${accountNumber.slice(-4)}`,
-    accountType,
-    status: "pending"
-  }, 201);
+  const current = await loadWallet(c.env.DB, userId);
+  await c.env.DB.prepare(`
+    INSERT INTO gcash_wallets (user_id, display_name, mobile, qr_data, balance_cents, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 0, datetime('now'), datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET
+      display_name = excluded.display_name,
+      mobile = excluded.mobile,
+      qr_data = excluded.qr_data,
+      updated_at = datetime('now')
+  `).bind(userId, displayName, mobile, qr || current?.qr_data || "").run();
+  const wallet = await loadWallet(c.env.DB, userId);
+  return c.json({ wallet: publicWallet(wallet) });
 });
 
-app.post("/api/bank-accounts/:id/default", requireAuth, async c => {
-  const id = Number(c.req.param("id"));
+app.post("/api/fees", requireAuth, async c => {
+  const body = await readBody(c);
+  const parsed = normalizeFeeRules(body);
+  if (parsed.error) return c.json({ error: parsed.error }, 400);
   const userId = c.get("user").id;
-  const account = await c.env.DB.prepare("SELECT id FROM bank_accounts WHERE id = ? AND user_id = ?")
-    .bind(id, userId).first();
-  if (!account) return c.json({ error: "Bank account not found." }, 404);
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE bank_accounts SET is_default = 0 WHERE user_id = ?").bind(userId),
-    c.env.DB.prepare("UPDATE bank_accounts SET is_default = 1 WHERE id = ?").bind(id)
-  ]);
-  return c.json({ ok: true });
+  await c.env.DB.prepare(`
+    INSERT INTO gcash_wallets (user_id, fee_rules, created_at, updated_at)
+    VALUES (?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET
+      fee_rules = excluded.fee_rules,
+      updated_at = datetime('now')
+  `).bind(userId, JSON.stringify(parsed.rules)).run();
+  return c.json({ feeRules: parsed.rules });
 });
 
-app.post("/api/bank-accounts/:id/remove", requireAuth, async c => {
-  const id = Number(c.req.param("id"));
-  const userId = c.get("user").id;
-  const account = await c.env.DB.prepare("SELECT id FROM bank_accounts WHERE id = ? AND user_id = ?")
-    .bind(id, userId).first();
-  if (!account) return c.json({ error: "Bank account not found." }, 404);
-  await c.env.DB.prepare("DELETE FROM bank_accounts WHERE id = ? AND user_id = ?").bind(id, userId).run();
-  const remaining = await c.env.DB.prepare("SELECT id FROM bank_accounts WHERE user_id = ? ORDER BY id DESC")
-    .bind(userId).first();
-  if (remaining) {
-    await c.env.DB.prepare("UPDATE bank_accounts SET is_default = 1 WHERE id = ?").bind(remaining.id).run();
+app.post("/api/wallet/balance", requireAuth, async c => {
+  const body = await readBody(c);
+  const balanceCents = cents(body.balance);
+  if (!Number.isSafeInteger(balanceCents) || balanceCents < 0 || balanceCents > MAX_WALLET_BALANCE_CENTS) {
+    return c.json({ error: "Enter the balance shown in your GCash app." }, 400);
   }
-  return c.json({ ok: true });
+  const userId = c.get("user").id;
+  await c.env.DB.prepare(`
+    INSERT INTO gcash_wallets (user_id, balance_cents, balance_synced_at, created_at, updated_at)
+    VALUES (?, ?, datetime('now'), datetime('now'), datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET
+      balance_cents = excluded.balance_cents,
+      balance_synced_at = excluded.balance_synced_at,
+      updated_at = datetime('now')
+  `).bind(userId, balanceCents).run();
+  const wallet = await loadWallet(c.env.DB, userId);
+  return c.json({ wallet: publicWallet(wallet) });
 });
 
 /* ---------- dashboard and ledger ---------- */
 
 app.get("/api/dashboard", requireAuth, async c => {
   const userId = c.get("user").id;
-  const { results: rails } = await c.env.DB.prepare(`
-    SELECT name, balance_cents, limit_cents FROM user_rail_balances
-    WHERE user_id = ?
-    ORDER BY CASE name WHEN 'GCash' THEN 1 WHEN 'Maya' THEN 2 WHEN 'GrabPay' THEN 3 ELSE 4 END
-  `).bind(userId).all();
+  const wallet = await loadWallet(c.env.DB, userId);
   const totals = await c.env.DB.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN type = 'in' THEN amount_cents ELSE 0 END), 0) AS cash_in_cents,
@@ -750,13 +854,16 @@ app.get("/api/dashboard", requireAuth, async c => {
     SELECT reference, type, rail, customer_name, amount_cents, fee_cents, created_at
     FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 3
   `).bind(userId).all();
-  return c.json({ rails: rails || [], totals, recentTransactions: recentTransactions || [] });
+  return c.json({
+    wallet: publicWallet(wallet),
+    totals,
+    recentTransactions: recentTransactions || []
+  });
 });
 
 app.get("/api/transactions", requireAuth, async c => {
   const type = c.req.query("type");
   const query = String(c.req.query("q") || "").toLowerCase();
-  const rail = String(c.req.query("rail") || "");
   const from = String(c.req.query("from") || c.req.query("date") || "");
   const to = String(c.req.query("to") || c.req.query("date") || "");
   const params = [c.get("user").id];
@@ -766,12 +873,8 @@ app.get("/api/transactions", requireAuth, async c => {
     params.push(type);
   }
   if (query) {
-    conditions.push("(LOWER(reference) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(mobile) LIKE ? OR LOWER(rail) LIKE ?)");
-    params.push(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`);
-  }
-  if (rail && rail !== "all") {
-    conditions.push("rail = ?");
-    params.push(rail);
+    conditions.push("(LOWER(reference) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(mobile) LIKE ?)");
+    params.push(`%${query}%`, `%${query}%`, `%${query}%`);
   }
   if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
     return c.json({ error: "Dates must use YYYY-MM-DD format." }, 400);
@@ -789,9 +892,8 @@ app.get("/api/transactions", requireAuth, async c => {
 
 app.post("/api/transactions", requireAuth, async c => {
   const body = await readBody(c);
-  const { type, rail, customerName, mobile, amount, fee } = body;
-  if (typeof type !== "string" || typeof rail !== "string" || typeof customerName !== "string" || typeof mobile !== "string" ||
-      rail.trim().length === 0 || rail.length > 40 ||
+  const { type, customerName, mobile, amount, fee } = body;
+  if (typeof type !== "string" || typeof customerName !== "string" || typeof mobile !== "string" ||
       customerName.trim().length === 0 || customerName.length > 80 ||
       mobile.trim().length === 0 || mobile.length > 30) {
     return c.json({ error: "Invalid transaction details." }, 400);
@@ -805,46 +907,47 @@ app.post("/api/transactions", requireAuth, async c => {
   }
 
   const userId = c.get("user").id;
-  const railRow = await c.env.DB
-    .prepare("SELECT balance_cents FROM user_rail_balances WHERE user_id = ? AND name = ?")
-    .bind(userId, rail).first();
-  if (!railRow) return c.json({ error: "Select a supported payment rail." }, 400);
-  if (type === "out" && amountCents > railRow.balance_cents) {
-    return c.json({ error: "Insufficient e-wallet float." }, 400);
+  const wallet = await loadWallet(c.env.DB, userId);
+  if (!wallet) return c.json({ error: "Save your GCash wallet details first." }, 400);
+  if (!wallet.display_name || !wallet.mobile) {
+    return c.json({ error: "Complete your GCash wallet setup first." }, 400);
+  }
+  if (type === "in" && amountCents > wallet.balance_cents) {
+    return c.json({ error: "That is more than your recorded GCash balance. Sync your balance first." }, 400);
   }
 
   const reference = `${type === "in" ? "INP" : "OUT"}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
-  const nextBalance = type === "in" ? railRow.balance_cents + amountCents : railRow.balance_cents - amountCents;
-  await c.env.DB.batch([
+  const nextBalance = type === "in" ? wallet.balance_cents - amountCents : wallet.balance_cents + amountCents;
+  if (!Number.isSafeInteger(nextBalance) || nextBalance > MAX_WALLET_BALANCE_CENTS) {
+    return c.json({ error: "That amount exceeds the supported GCash wallet balance." }, 400);
+  }
+  const results = await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE gcash_wallets
+      SET balance_cents = ?, updated_at = datetime('now')
+      WHERE user_id = ? AND balance_cents = ?
+        AND (? = 'out' OR balance_cents >= ?)
+        AND (? = 'in' OR balance_cents <= ?)
+    `).bind(
+      nextBalance,
+      userId,
+      wallet.balance_cents,
+      type,
+      amountCents,
+      type,
+      MAX_WALLET_BALANCE_CENTS - amountCents
+    ),
     c.env.DB.prepare(`
       INSERT INTO transactions (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, status, user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'success', ?)
-    `).bind(reference, type, rail, customerName, mobile, amountCents, feeCents, userId),
-    c.env.DB.prepare("UPDATE user_rail_balances SET balance_cents = ? WHERE user_id = ? AND name = ?")
-      .bind(nextBalance, userId, rail)
+      SELECT ?, ?, 'GCash', ?, ?, ?, ?, 'recorded', ?
+      WHERE changes() = 1
+    `).bind(reference, type, customerName, mobile, amountCents, feeCents, userId)
   ]);
-
-  return c.json({ reference, type, rail, amountCents, feeCents }, 201);
-});
-
-app.post("/api/topup", requireAuth, async c => {
-  const body = await readBody(c);
-  const rail = String(body.rail || "");
-  const amountCents = cents(body.amount);
-  if (!rail || !Number.isSafeInteger(amountCents) || amountCents <= 0) {
-    return c.json({ error: "Invalid top-up details." }, 400);
+  if (!results[0]?.meta?.changes) {
+    return c.json({ error: "The GCash balance changed or is insufficient. Sync your balance and try again." }, 409);
   }
-  const userId = c.get("user").id;
-  const row = await c.env.DB
-    .prepare("SELECT balance_cents, limit_cents FROM user_rail_balances WHERE user_id = ? AND name = ?")
-    .bind(userId, rail).first();
-  if (!row) return c.json({ error: "Rail not found." }, 404);
-  if (row.balance_cents + amountCents > row.limit_cents) {
-    return c.json({ error: "Top-up exceeds rail limit." }, 400);
-  }
-  await c.env.DB.prepare("UPDATE user_rail_balances SET balance_cents = ? WHERE user_id = ? AND name = ?")
-    .bind(row.balance_cents + amountCents, userId, rail).run();
-  return c.json({ rail, balanceCents: row.balance_cents + amountCents });
+
+  return c.json({ reference, type, amountCents, feeCents, balanceCents: nextBalance }, 201);
 });
 
 /* ---------- CSV export ---------- */
@@ -860,26 +963,31 @@ app.get("/api/export", requireAuth, async c => {
   const params = [c.get("user").id];
   const from = String(c.req.query("from") || c.req.query("date") || "");
   const to = String(c.req.query("to") || c.req.query("date") || "");
-  const rail = String(c.req.query("rail") || "");
   if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
     return c.json({ error: "Dates must use YYYY-MM-DD format." }, 400);
   }
   if (from && to && from > to) return c.json({ error: "From date must be on or before To date." }, 400);
   if (from) { conditions.push("date(created_at) >= ?"); params.push(from); }
   if (to) { conditions.push("date(created_at) <= ?"); params.push(to); }
-  if (rail && rail !== "all") {
-    conditions.push("rail = ?");
-    params.push(rail);
-  }
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM transactions WHERE ${conditions.join(" AND ")} ORDER BY id DESC`
   ).bind(...params).all();
+  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  const feeRules = feeRulesFromRow(wallet);
   const csv = [
-    "Reference,Type,Rail,Customer,Mobile,Amount PHP,Fee PHP,Status,Created",
-    ...(results || []).map(row => [
-      row.reference, row.type, row.rail, row.customer_name, row.mobile,
-      (row.amount_cents / 100).toFixed(2), (row.fee_cents / 100).toFixed(2), row.status, row.created_at
-    ].map(csvCell).join(","))
+    "Reference,Type,Rail,Customer,Mobile,Amount PHP,Fee PHP,Tier,Tier Fee PHP,Fee Matches Tier,Status,Created",
+    ...(results || []).map(row => {
+      const amount = row.amount_cents / 100;
+      const chargedFee = row.fee_cents / 100;
+      const tierFee = computeFeeForRules(feeRules, amount);
+      return [
+        row.reference, row.type, row.rail, row.customer_name, row.mobile,
+        amount.toFixed(2), chargedFee.toFixed(2),
+        feeTierRangeLabel(matchingFeeTier(feeRules, amount)),
+        tierFee.toFixed(2), Math.abs(tierFee - chargedFee) < 0.005 ? "Yes" : "No",
+        row.status, row.created_at
+      ].map(csvCell).join(",");
+    })
   ].join("\n");
   return c.body(csv, 200, {
     "Content-Type": "text/csv",
@@ -888,6 +996,19 @@ app.get("/api/export", requireAuth, async c => {
 });
 
 app.all("/api/*", c => c.json({ error: "API endpoint not found." }, 404));
+
+// The installed PWA's service worker intercepts shares and stores the image on
+// the device. This page only appears if the share arrives before that worker is
+// active, so it explains the one-time step instead of dropping the screenshot.
+app.post("/share-target", c => c.html(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Ledgerly first</title></head>
+<body style="font-family:system-ui,sans-serif;padding:24px;line-height:1.55;color:#0f172a">
+<h1 style="font-size:20px">Open Ledgerly first</h1>
+<p>Ledgerly needs one normal visit (or an installed app) before it can receive a shared screenshot.</p>
+<p>Open Ledgerly, then share the screenshot again from your gallery.</p>
+<p><a href="/" style="color:#0f766e;font-weight:700">Open Ledgerly</a></p>
+</body></html>`, 200, { "Cache-Control": "no-store" }));
 
 /* ---------- static app shell ---------- */
 
@@ -898,6 +1019,8 @@ app.all("*", async c => {
   if (pathname.endsWith(".webmanifest")) response.headers.set("Content-Type", "application/manifest+json");
   if (pathname.endsWith(".html")) response.headers.set("Cache-Control", "no-store");
   if (pathname.endsWith("/service-worker.js")) response.headers.set("Cache-Control", "no-cache");
+  if (pathname.startsWith("/vendor/")) response.headers.set("Cache-Control", "public, max-age=604800");
+  if (pathname.endsWith(".traineddata.gz")) response.headers.set("Content-Type", "application/gzip");
   return response;
 });
 

@@ -1,9 +1,15 @@
-const CACHE_NAME = "ledgerly-shell-v7";
+const CACHE_NAME = "ledgerly-shell-v19";
+const SHARE_CACHE = "ledgerly-share-v1";
+const SHARE_IMAGE_KEY = "/__shared-balance-image";
+const SHARE_TEXT_KEY = "/__shared-balance-text";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
   "/app.js",
+  "/balance-parse.js",
+  "/receipt-parse.js",
+  "/fee-rules.js",
   "/manifest.webmanifest",
   "/ledgerly-icon.svg",
   "/fonts/fonts.css",
@@ -69,11 +75,55 @@ async function staleWhileRevalidate(request) {
   return cached || network;
 }
 
-self.addEventListener("fetch", event => {
-  if (event.request.method !== "GET") return;
+async function handleShareTarget(request) {
+  try {
+    const form = await request.formData();
+    const cache = await caches.open(SHARE_CACHE);
+    let savedImage = false;
+    for (const value of form.values()) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof value.arrayBuffer === "function" &&
+        /^image\//.test(value.type || "")
+      ) {
+        await cache.put(SHARE_IMAGE_KEY, new Response(value, {
+          headers: { "Content-Type": value.type || "image/png" }
+        }));
+        savedImage = true;
+        break;
+      }
+    }
+    const text = [form.get("text"), form.get("title"), form.get("url")]
+      .filter(value => typeof value === "string" && value.trim())
+      .join("\n");
+    if (text) {
+      await cache.put(SHARE_TEXT_KEY, new Response(text, {
+        headers: { "Content-Type": "text/plain; charset=utf-8" }
+      }));
+    }
+    const target = savedImage || text ? "/?share=1" : "/?share=empty";
+    return Response.redirect(new URL(target, self.location.origin).href, 303);
+  } catch {
+    return Response.redirect(new URL("/?share=error", self.location.origin).href, 303);
+  }
+}
 
+self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (event.request.method === "POST" && url.pathname === "/share-target") {
+    event.respondWith(handleShareTarget(event.request));
+    return;
+  }
+
+  if (event.request.method !== "GET") return;
+
+  // The OCR engine is several megabytes. Let the browser's HTTP cache keep it
+  // instead of filling the offline shell cache with files that need the network
+  // to sync anyway.
+  if (url.pathname.startsWith("/vendor/tesseract/")) return;
 
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(event.request).catch(() => new Response(

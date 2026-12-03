@@ -8,7 +8,8 @@
 
 import { readFile } from "node:fs/promises";
 
-const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+// package.json is saved with a UTF-8 BOM, which JSON.parse rejects.
+const pkg = JSON.parse((await readFile(new URL("../package.json", import.meta.url), "utf8")).replace(/^\uFEFF/, ""));
 const base = (process.argv[2] || "https://ledgerly.marissebeulah.workers.dev").replace(/\/+$/, "");
 const TIMEOUT_MS = 15000;
 
@@ -74,6 +75,80 @@ await expect("security strip is present in bundle", "/app.js", {}, response =>
   response.body.includes("securityStripText") ? true : "strip markup missing"
 );
 
+await expect("GCash wallet flow is present without bank/top-up UI", "/app.js", {}, response =>
+  response.status === 200 &&
+  response.body.includes("walletQrInput") &&
+  response.body.includes("openGcashCashIn") &&
+  response.body.includes("reviewCashInButton") &&
+  response.body.includes("reviewCashOutButton") &&
+  !response.body.includes("/api/bank-accounts") &&
+  !response.body.includes("/api/topup")
+    ? true
+    : "GCash wallet flow is incomplete or a retired API is still referenced"
+);
+
+await expect("receipt capture and QR scan controls are present", "/app.js", {}, response =>
+  response.status === 200 &&
+  response.body.includes('id="scanWalletQr"') &&
+  response.body.includes('id="cashInReceiptInput"') &&
+  response.body.includes('id="cashOutReceiptInput"') &&
+  response.body.includes("parseReceiptText") &&
+  response.body.includes("extractGcashMobile")
+    ? true
+    : "receipt capture or wallet QR scanning is missing"
+);
+
+await expect("receipt parser serves and reads a GCash receipt", "/receipt-parse.js", {}, response => {
+  if (response.status !== 200) return `HTTP ${response.status}`;
+  if (!/LedgerlyReceipt|parseReceiptText/.test(response.body)) return "parser API missing";
+  try {
+    const parser = new Function(`${response.body}; return globalThis.LedgerlyReceipt;`)();
+    const parsed = parser.parseReceiptText("GCash\nYou sent PHP 1,000.00\nto Juan Dela Cruz\n0917 123 4567\nReference No. 1234567890123\nService Fee PHP 10.00");
+    return parsed.amount === 1000 && parsed.fee === 10 && parsed.mobile === "09171234567"
+      ? true
+      : `unexpected parse: ${JSON.stringify(parsed)}`;
+  } catch (error) {
+    return `parser failed: ${error.message}`;
+  }
+});
+
+await expect("fee tier editor is present", "/app.js", {}, response =>
+  response.status === 200 &&
+  response.body.includes('id="editFeesButton"') &&
+  response.body.includes("data-open-fees") &&
+  response.body.includes("/api/fees")
+    ? true
+    : "fee editor markup is missing"
+);
+
+await expect("fee rules charge range tiers", "/fee-rules.js", {}, response => {
+  if (response.status !== 200) return `HTTP ${response.status}`;
+  if (!/LedgerlyFees|computeFee/.test(response.body)) return "fee rules API missing";
+  try {
+    const fees = new Function(`${response.body}; return globalThis.LedgerlyFees;`)();
+    const rules = fees.normalizeRules({
+      tiers: [
+        { upTo: 500, mode: "fixed", value: 5 },
+        { upTo: 1000, mode: "fixed", value: 8 },
+        { upTo: null, mode: "percent", value: 2 }
+      ]
+    }).rules;
+    const cheap = fees.computeFee(rules, 300);
+    const percent = fees.computeFee(rules, 1500);
+    return cheap === 5 && percent === 30
+      ? true
+      : `unexpected fees: ₱${cheap} on ₱300, ₱${percent} on ₱1,500`;
+  } catch (error) {
+    return `fee rules failed: ${error.message}`;
+  }
+});
+
+await expect("anonymous fee save is rejected", "/api/fees", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ tiers: [{ upTo: null, mode: "fixed", value: 5 }] })
+}, response => response.status === 401 ? true : `expected 401, got ${response.status}`);
+
 await expect("anonymous /api/me is rejected", "/api/me", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
@@ -84,6 +159,28 @@ await expect("anonymous recovery-code count is rejected", "/api/me/recovery-code
 
 await expect("anonymous dashboard is rejected", "/api/dashboard", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
+);
+
+await expect("anonymous wallet read is rejected", "/api/wallet", {}, response =>
+  response.status === 401 ? true : `expected 401, got ${response.status}`
+);
+
+await expect("anonymous QR read is rejected", "/api/wallet/qr", {}, response =>
+  response.status === 401 ? true : `expected 401, got ${response.status}`
+);
+
+await expect("anonymous balance sync is rejected", "/api/wallet/balance", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ balance: 100 })
+}, response => response.status === 401 ? true : `expected 401, got ${response.status}`);
+
+await expect("bank account API is removed", "/api/bank-accounts", {}, response =>
+  response.status === 404 ? true : `expected 404, got ${response.status}`
+);
+
+await expect("top-up API is removed", "/api/topup", {}, response =>
+  response.status === 404 ? true : `expected 404, got ${response.status}`
 );
 
 for (const [name, path] of [

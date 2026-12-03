@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.6.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.11.1`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
@@ -130,7 +130,7 @@ The dashboard shows a **Sign-in protection** strip with the authenticator status
 
 Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
 
-**Important:** Ledgerly is still a local/demo merchant system, not a regulated wallet. Rail balances and transfers are simulated; no real funds move. Personal and bank-account details are stored in D1 without encryption at rest. Do not enter real bank credentials or use this app to hold funds until it has undergone a production security review and the financial-provider integrations, data encryption, recovery, monitoring, and compliance controls are implemented.
+**Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or a GCash integration. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a GCash transfer or guarantee that the app shortcut opens the Send Money screen; check the GCash app before recording a payment or handing over cash. GCash account details and uploaded QR images are stored in D1 without encryption at rest. Do not use this app to hold funds or store sensitive credentials.
 
 ## Moving to another Cloudflare account
 
@@ -169,14 +169,31 @@ Neither account's secrets are stored in the repo; `wrangler.jsonc` stays pointed
 npx wrangler d1 execute ledgerly --remote --config wrangler.secondary.jsonc --file=.d1-export/ledgerly-data.sql
 ```
 
-## Bound bank accounts
+## GCash wallet
 
-Tap the circular account/avatar button in the top-right corner, then choose **Add Bank**.
-Ledgerly can store bank name, account name, masked account number, account type, default status, and verification state in D1.
+Choose **Wallet & QR** on the dashboard to save the GCash account name and mobile number and upload or camera-scan the QR customers should pay. Scanned/uploaded QR content is recreated locally for a sharper display when it can be decoded; otherwise Ledgerly keeps the image fallback.
+
+**Sync balance** offers three ways to fill in the number:
+
+- **Scan screenshot** — take a screenshot in GCash, then pick it from the gallery. Ledgerly runs OCR on the phone, finds the balance near the word "Balance", fills the amount, and asks you to confirm before saving. The screenshot is never uploaded.
+- **Share to Ledgerly** — on Android, after installing the PWA, share a screenshot from the gallery or the screenshot preview straight to Ledgerly. The service worker holds the image in the browser cache only until the sync sheet reads it, then deletes it.
+- **Paste or type** — copy text from GCash and tap Paste, or type the amount manually.
+
+**Open GCash** hands off to GCash's own browser-safe deep link (`gcash://com.mynt.gcash/app`) through an Android intent. A plain `MAIN`/`LAUNCHER` intent does not work: GCash's launcher activity is not exported to browsers, so Chrome refuses it and opens the Play Store instead. The deep link used here is the same one GCash's website uses for its "Open GCash in the app" button. If the hand-off fails, a **Use GCash's app link** fallback (GCash's AppsFlyer OneLink) opens the app or its store page, and if GCash is not installed the intent returns to Ledgerly with a message. Ledgerly never asks for, stores, or passes your GCash MPIN: the MPIN is entered only inside GCash, no launch link accepts an MPIN, and any app that asks for one should be treated as a phishing risk. The first scan downloads the offline OCR engine (about 7 MB) once; later scans use the cached copy.
+
+This is still a best-effort reader, not a GCash API. A web app cannot read another app's screen, and GCash does not publish a balance API. If GCash blocks screenshots on a particular screen, the OCR step has nothing to read and the amount must be entered manually. Fully automatic background syncing would require a separate native Android app with an Accessibility Service (and would depend on GCash's terms and on that screen being readable); Ledgerly does not include one.
+
+For cash-in, tap **Open GCash**, complete **Send Money**, then download or screenshot the GCash receipt and close GCash. Back in Ledgerly, tap **Add receipt** and pick the screenshot: the receipt is read on-device, then Ledgerly asks whether the customer included the fee. The review sheet shows the fee math and a Ledgerly receipt preview, and everything can be edited before recording. For cash-out, show the saved QR for the customer to scan, then add the received GCash receipt the same way; the cash to hand is the receipt amount minus the fee. The app shortcut may open GCash at its home screen instead of pre-filling a recipient or amount.
+
+Migration `0004_gcash_only.sql` carries over each user's GCash balance and permanently drops the old `bank_accounts` and `user_rail_balances` tables. Back up the database first if those legacy records must be retained elsewhere. Previous transactions remain in the ledger with their original rail labels; new transactions are recorded as GCash.
+
+## Service fees
+
+Choose **Service fees** on the dashboard, or **Edit** next to Service fees in Profile & Security, to set the cash-in and cash-out fee tiers. Each tier covers an amount range: the first starts at ₱0, **Amount up to** closes a tier, and the last tier applies above every boundary. For example, three tiers — up to ₱500 → ₱5, up to ₱1,000 → ₱8, above ₱1,000 → 2% — charge ₱5 on a ₱300 transaction and ₱30 on a ₱1,500 one. A tier charges either a fixed peso amount or a percentage, and percentage fees can be rounded to the nearest peso. The tiers only supply the default: the review sheet fills in the tier fee for the amount on the receipt, and the cashier can still change the exact fee before recording.
 
 ## Reports
 
-Choose **From date** and **To date** to view an inclusive transaction date range. Reports and CSV exports can also be filtered by payment rail.
+Choose **From date** and **To date** to view an inclusive transaction date range. CSV exports retain the original rail label on historical transactions and add fee-audit columns: the tier the amount falls in under the current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
 
 ## Free-plan notes
 
