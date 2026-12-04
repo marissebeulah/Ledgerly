@@ -91,7 +91,7 @@
   }
 
   // Labels a receipt prints beside or above a value.
-  const FIELD_LABEL = /^(transfer to|sent to|send to|recipient|recipient name|account name|mobile number|mobile no\.?|account number|account no\.?|gcash number|maya number|fee|service fee|transfer fee|transaction fee|convenience fee|transaction reference|transaction id|transaction no\.?|reference|reference no\.?|reference number|reference id|ref no\.?|date|time|date and time|date & time|amount|amount sent|total|total amount|total amount sent|status|bank|purpose|message|notes?)\s*:?$/i;
+  const FIELD_LABEL = /^(transfer to|sent to|send to|recipient|recipient name|account name|mobile number|mobile no\.?|account number|account no\.?|gcash number|maya number|fee|service fee|transfer fee|transaction fee|convenience fee|transaction reference|transaction id|transaction no\.?|reference|reference no\.?|reference number|reference id|ref no\.?|trace id|date|time|date and time|date & time|transaction date & time|transaction date and time|amount|amount sent|transfer amount|total|total amount|total amount sent|transfer method|processing time|status|bank|purpose|message|notes?)\s*:?$/i;
 
   // OCR sometimes reads a two-column receipt one column at a time: every
   // label, then every value. A run of three or more bare labels followed by
@@ -163,7 +163,8 @@
       if (tokens.length) return tokens[0].amount;
       // "Fee" on one line, "PHP 10.00" on the next.
       const next = lines[index + 1] || "";
-      if (/^(free|waived|none)$/i.test(next.trim())) return 0;
+      // "FREE" alone, or after a struck-out price ("PHP 15.00 FREE" on MariBank).
+      if (/^(free|waived|none)$/i.test(next.trim()) || /\b(free|waived)\b/i.test(next)) return 0;
       const nextTokens = moneyTokens(next);
       if (nextTokens.length && !/\b(total|amount|reference|date|sent)\b/.test(next.toLowerCase())) {
         return nextTokens[0].amount;
@@ -190,7 +191,11 @@
       const token = glued ? glued[1] : raw;
       if (!/^[A-Za-z0-9]+$/.test(token) || MONTHS.test(token)) break;
       if (/\d/.test(token)) {
-        taken.push(token.replace(/[OoIl]/g, ch => (ch === "O" || ch === "o" ? "0" : "1")));
+        // A letter prefix such as "ITR" or "GT" stays as printed; a lone
+        // leading O, I or l is a misread digit.
+        const prefix = token.match(/^[A-Za-z]*/)[0];
+        const keep = prefix.length >= 2 && /[^OoIl]/.test(prefix) ? prefix : "";
+        taken.push(keep + token.slice(keep.length).replace(/[OoIl]/g, ch => (ch === "O" || ch === "o" ? "0" : "1")));
         started = true;
       } else if (!started && token.length <= 4 && token === token.toUpperCase()) {
         taken.push(token); // a prefix such as "GT"
@@ -217,8 +222,7 @@
     return runs.sort((a, b) => Number(b.length === 13) - Number(a.length === 13) || b.length - a.length)[0] || "";
   }
 
-  function pickReference(lines) {
-    const labelPattern = /\b(reference(?:\s*(?:no|number|id|code)\b)?|ref\.?\s*(no|number|id)?|transaction\s*(no|id|number|ref|reference)|transfer\s*(no|id)|invoice\s*(no|number)|trace\s*(no|number)?|control\s*(no|number)?)\b\.?/i;
+  function labelledReference(lines, labelPattern) {
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
       const label = labelPattern.exec(line);
@@ -240,9 +244,38 @@
       const labelledRuns = referenceDigitRuns(afterLabel);
       if (labelledRuns.length) return preferredReference(labelledRuns);
     }
+    return "";
+  }
 
-    // Fall back to a long digit group that is not a mobile number.
-    for (const line of lines) {
+  function pickReference(lines) {
+    const reference = labelledReference(lines, /\b(reference(?:\s*(?:no|number|id|code)\b)?|ref\.?\s*(no|number|id)?|transaction\s*(no|id|number|ref|reference)|transfer\s*(no|id)|invoice\s*(no|number)|control\s*(no|number)?)\b\.?/i);
+    if (reference) return reference;
+    // InstaPay's trace ID (GoTyme prints it above the reference number) is
+    // used only when no reference number can be read.
+    const trace = labelledReference(lines, /\btrace\s*(?:no|number|id)?\b\.?/i);
+    if (trace) return trace;
+
+    // A description or message is the sender's text (GoTyme puts a card
+    // refund's transaction number there), never this transfer's reference.
+    const ignored = new Set();
+    lines.forEach((line, index) => {
+      if (!/^(description|message|notes?|purpose|remarks)\b/i.test(line)) return;
+      // The text runs until the next field label, up to four lines.
+      ignored.add(index);
+      for (let next = index + 1; next <= index + 4 && next < lines.length; next++) {
+        if (/^(reference|ref\b|trace|date|time|amount|transfer|fee|total|status)/i.test(lines[next])) break;
+        ignored.add(next);
+      }
+    });
+    const usable = lines.filter((line, index) => !ignored.has(index));
+    // Fall back to a reference with a letter prefix ("ITR260314062148001"),
+    // read when OCR separated it from its label…
+    for (const line of usable) {
+      const prefixed = line.match(/(?:^|\s)([A-Z]{2,4}\d{10,20})(?=\s|$)/);
+      if (prefixed) return prefixed[1];
+    }
+    // …or to a long digit group that is not a mobile number.
+    for (const line of usable) {
       const runs = referenceDigitRuns(line).filter(run => run.length >= 10 && run.length <= 20);
       if (runs.length) return preferredReference(runs);
     }
@@ -283,8 +316,16 @@
       /[A-Z](?:e{2,}s?|[•·*\-~]{2,}|[•·*])[A-Z]?/.test(word) && /[A-Z].*[A-Z]/.test(word.replace(/e/g, "")));
   }
 
+  // A contact's picture in front of the name ("(o) Globe Telecom", "To c kr")
+  // comes out of OCR as a stray letter or a bracketed scrap.
+  function stripAvatar(value) {
+    let words = String(value || "").trim().split(/\s+/);
+    while (words.length > 1 && /^(?:\(\w{0,3}[):]?|\w{0,3}\)|[a-z0-9]|[@©®°•·*«»]+|[A-Za-z]?[«»©®@])$/.test(words[0])) words = words.slice(1);
+    return words.join(" ");
+  }
+
   function pickRecipient(lines) {
-    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|sent money|sent via|transfer successful|transfer|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient|source|destination|my wallet|download|share|more actions|express send|by going digital)\b/i;
+    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|sent money|sent via|transfer successful|transferred|transfer|successful|success|completed|payment|instant|adjustment|description|processing|realtime|reference|ref|trace|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|from|recipient|source|destination|my wallet|download|share|more actions|express send|by going digital)\b/i;
     // A name is letters, spaces, dots, apostrophes and hyphens, two to five words.
     const isName = value => Boolean(value) &&
       /^[A-Za-zÀ-ÿÑñ][A-Za-zÀ-ÿÑñ .'\-]*$/.test(value.trim()) &&
@@ -296,10 +337,10 @@
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
       const inline = line.match(/\b(?:sent to|send to|recipient|to)\s*[:\-]?\s+(.+)$/i);
-      if (inline && isName(inline[1].trim())) return inline[1].trim();
+      if (inline && isName(stripAvatar(inline[1]))) return stripAvatar(inline[1]);
       if (/\b(?:sent to|send to|recipient|to)\s*[:\-]?\s*$/i.test(line)) {
-        const next = lines[index + 1];
-        if (isName(next)) return next.trim();
+        const next = stripAvatar(lines[index + 1]);
+        if (isName(next)) return next;
       }
     }
     // A receipt that masks the name never shows the real one: any unlabelled
@@ -328,7 +369,8 @@
   // The date as printed ("Nov 29, 2026 12:52 PM", "Dec 02,2026 2:10 PM",
   // "12/04/2026 3:15 PM"), taken from the text itself so a notification
   // banner ("Your one-time pin…") is never read as the date.
-  const DATE_TIME = "(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:[AP]\\.?M\\.?)?)?";
+  // The time after it: " 2:10 PM", ", 17:02" (MariBank), " at 2:21 PM" (GoTyme).
+  const DATE_TIME = "(?:,?\\s+(?:at\\s+)?\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:[AP]\\.?M\\.?)?)?";
   const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
   const DATE_PATTERN = new RegExp(
     "\\b(" +
@@ -341,8 +383,15 @@
   );
 
   function pickDate(lines) {
-    const labelled = lines.find(line => /^(transaction\s+)?(date|date\s*(?:&|and)\s*time|time)\b/i.test(line) && DATE_PATTERN.test(line));
-    const line = labelled || lines.find(item => DATE_PATTERN.test(item));
+    const isLabel = line => /^(transaction\s+)?(date|date\s*(?:&|and)\s*time|time)\b/i.test(line);
+    // The date beside its label, or on the line under a bare label; only then
+    // any date in the text (a refund's description can hold another date).
+    let line = lines.find(item => isLabel(item) && DATE_PATTERN.test(item));
+    if (!line) {
+      const index = lines.findIndex((item, at) => isLabel(item) && DATE_PATTERN.test(lines[at + 1] || ""));
+      if (index >= 0) line = lines[index + 1];
+    }
+    line = line || lines.find(item => DATE_PATTERN.test(item));
     return line ? line.match(DATE_PATTERN)[1].trim() : "";
   }
 
