@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.13.2";
+const APP_VERSION = "2.13.3";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -1083,8 +1083,11 @@ function openTransactionReview(type, parsed) {
   let parsedAmount = parsed && parsed.amount !== null && parsed.amount !== undefined ? Number(parsed.amount) : 0;
   if (!parsedAmount && plan) parsedAmount = plan.send;
   const matchesPlan = plan && Math.abs(parsedAmount - plan.send) < 0.005;
-  const parsedFee = parsed && parsed.fee !== null && parsed.fee !== undefined
-    ? Number(parsed.fee)
+  // A receipt that shows no fee ("Free", "₱0.00") says the wallet charged
+  // nothing; it says nothing about this store's service fee, so the tier fee stands.
+  const receiptFee = parsed && Number(parsed.fee) > 0 ? Number(parsed.fee) : null;
+  const parsedFee = receiptFee !== null
+    ? receiptFee
     : matchesPlan ? plan.fee : computeServiceFee(parsedAmount);
   const name = parsed?.recipient || "";
   const mobile = parsed?.mobile || "";
@@ -1107,7 +1110,7 @@ function openTransactionReview(type, parsed) {
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   const amountInput = document.getElementById("reviewAmountInput");
   const feeInput = document.getElementById("reviewFeeInput");
-  let feeEdited = Boolean(parsed && parsed.fee !== null && parsed.fee !== undefined);
+  let feeEdited = receiptFee !== null;
   amountInput?.addEventListener("input", () => {
     if (!feeEdited && feeInput) {
       const amount = foldFeeAmount(amountInput.value);
