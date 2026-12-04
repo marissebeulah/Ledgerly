@@ -13,7 +13,9 @@
   else root.LedgerlyReceipt = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const MAX_AMOUNT = 1000000000; // ₱1,000,000,000.00
-  const CURRENCY = "(?:PHP|Php|php|PhP|₱|₽|P)";
+  // OCR often reads the peso sign as £, $ or €; on a wallet receipt none of
+  // those is a real currency, so they count as a peso marker.
+  const CURRENCY = "(?:PHP|Php|php|PhP|₱|₽|£|\\$|€|P)";
 
   // Characters Tesseract commonly confuses with digits. Only applied inside
   // tokens that already look like an amount, never to whole words.
@@ -66,7 +68,8 @@
     let match;
     while ((match = tokenPattern.exec(line))) {
       const raw = match[0].trim();
-      const digits = match[2] || "";
+      // A trailing comma or period is punctuation ("Nov 30, 2026"), not a separator.
+      const digits = (match[2] || "").replace(/[,.]+$/, "");
       const hasCurrency = Boolean(match[1]);
       const hasSeparator = /[,.]/.test(digits);
       if (!hasCurrency && !hasSeparator) continue;
@@ -87,6 +90,32 @@
       .filter(Boolean);
   }
 
+  // Labels a receipt prints beside or above a value.
+  const FIELD_LABEL = /^(transfer to|sent to|send to|recipient|recipient name|account name|mobile number|mobile no\.?|account number|account no\.?|gcash number|maya number|fee|service fee|transfer fee|transaction fee|convenience fee|transaction reference|transaction id|transaction no\.?|reference|reference no\.?|reference number|reference id|ref no\.?|date|time|date and time|date & time|amount|amount sent|total|total amount|total amount sent|status|bank|purpose|message|notes?)\s*:?$/i;
+
+  // OCR sometimes reads a two-column receipt one column at a time: every
+  // label, then every value. A run of three or more bare labels followed by
+  // the same number of values is put back together as "label value" rows.
+  function rejoinColumns(lines) {
+    const out = [];
+    for (let index = 0; index < lines.length;) {
+      let labels = 0;
+      while (index + labels < lines.length && FIELD_LABEL.test(lines[index + labels])) labels++;
+      const values = lines.slice(index + labels, index + labels * 2);
+      if (labels >= 3 && values.length === labels && !values.some(value => FIELD_LABEL.test(value))) {
+        for (let k = 0; k < labels; k++) out.push(lines[index + k] + " " + values[k]);
+        index += labels * 2;
+      } else if (labels) {
+        out.push(...lines.slice(index, index + labels));
+        index += labels;
+      } else {
+        out.push(lines[index]);
+        index++;
+      }
+    }
+    return out;
+  }
+
   function pickAmount(lines) {
     const candidates = [];
     lines.forEach((line, index) => {
@@ -103,10 +132,12 @@
       // The fee and the wallet balance are never the amount sent.
       if (/\b(fee|charge|vat|tax|balance)\b/.test(context)) return;
       let lineScore = 0;
-      if (/\b(amount sent|you sent|sent amount|amount you sent|send amount)\b/.test(context)) lineScore += 12;
+      // "Total Amount Sent" includes any fee, so a total ranks below a plain
+      // "Amount" line; parseReceiptText takes the fee off when only a total is found.
+      if (/\btotal\b/.test(context)) lineScore += 5;
+      else if (/\b(amount sent|you sent|sent amount|amount you sent|send amount)\b/.test(context)) lineScore += 12;
       else if (/\bsent\b/.test(context)) lineScore += 8;
-      else if (/\b(total amount|total)\b/.test(context)) lineScore += 6;
-      else if (/\bamount\b/.test(context)) lineScore += 5;
+      else if (/\bamount\b/.test(context)) lineScore += 7;
       if (index < 8) lineScore += 1;
       for (const token of tokens) {
         let score = lineScore;
@@ -127,10 +158,12 @@
     for (let index = 0; index < lines.length; index++) {
       const lower = lines[index].toLowerCase();
       if (!/\b(fee|service fee|transaction fee|convenience fee|charge)\b/.test(lower)) continue;
+      if (/\b(free|waived|no fee)\b/.test(lower)) return 0;
       const tokens = moneyTokens(lines[index]);
       if (tokens.length) return tokens[0].amount;
       // "Fee" on one line, "PHP 10.00" on the next.
       const next = lines[index + 1] || "";
+      if (/^(free|waived|none)$/i.test(next.trim())) return 0;
       const nextTokens = moneyTokens(next);
       if (nextTokens.length && !/\b(total|amount|reference|date|sent)\b/.test(next.toLowerCase())) {
         return nextTokens[0].amount;
@@ -139,51 +172,73 @@
     return null;
   }
 
+  const MONTHS = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?$/i;
+  const isMobileNumber = value => /^(09\d{9}|639\d{9})$/.test(value);
+
+  // Reads the reference at the start of a value: digit groups ("1234 567
+  // 890123"), a letter prefix ("GT5582…") or letter-and-digit groups ("8B65
+  // A588 4166"). It stops at the first word that is not part of it, such as
+  // the date GCash prints on the same line. O, I and l inside a group that
+  // has digits are read as 0 and 1: references do not use those letters.
+  function referenceFromValue(text) {
+    const tokens = String(text || "").trim().replace(/^[:#.\-\s]+/, "").split(/\s+/).filter(Boolean);
+    const taken = [];
+    let started = false;
+    for (const raw of tokens) {
+      // OCR sometimes glues the date on: "344518Dec".
+      const glued = raw.match(/^(.*\d)(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/i);
+      const token = glued ? glued[1] : raw;
+      if (!/^[A-Za-z0-9]+$/.test(token) || MONTHS.test(token)) break;
+      if (/\d/.test(token)) {
+        taken.push(token.replace(/[OoIl]/g, ch => (ch === "O" || ch === "o" ? "0" : "1")));
+        started = true;
+      } else if (!started && token.length <= 4 && token === token.toUpperCase()) {
+        taken.push(token); // a prefix such as "GT"
+      } else if (started && token === token.toUpperCase() && token.length === taken[taken.length - 1].length) {
+        taken.push(token); // an all-letter group between letter-and-digit groups
+      } else {
+        break;
+      }
+      if (glued) break;
+    }
+    const joined = taken.join("").toUpperCase();
+    if (joined.length < 6 || joined.length > 40) return "";
+    if ((joined.match(/\d/g) || []).length < 3 || isMobileNumber(joined)) return "";
+    return joined;
+  }
+
   function referenceDigitRuns(text) {
     return (String(text || "").match(/\d+(?:[ \t]+\d+)*/g) || [])
       .map(run => run.replace(/[ \t]+/g, ""))
-      .filter(run => run.length >= 6 && !/^09\d{9}$/.test(run) && !/^639\d{9}$/.test(run));
+      .filter(run => run.length >= 6 && !isMobileNumber(run));
   }
 
   function preferredReference(runs) {
     return runs.sort((a, b) => Number(b.length === 13) - Number(a.length === 13) || b.length - a.length)[0] || "";
   }
 
-  // Maya and some bank receipts print letter-and-digit references in groups,
-  // such as "6A1B 2C3D 4E5F". Only a line made of such groups counts, so a
-  // name or a date next to the label is never taken for a reference.
-  function groupedReference(text) {
-    const value = String(text || "").trim().replace(/^[:#.\-\s]+/, "");
-    if (!/^[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*$/.test(value)) return "";
-    const joined = value.replace(/[ -]/g, "").toUpperCase();
-    if (joined.length < 6 || joined.length > 40 || !/\d/.test(joined)) return "";
-    if (/^(09\d{9}|639\d{9})$/.test(joined)) return "";
-    return joined;
-  }
-
   function pickReference(lines) {
-    const labelPattern = /\b(reference(?:\s*(?:no|number|id|code)\b)?|ref\.?\s*(no|number|id)?|transaction\s*(no|id|number|ref)|transfer\s*(no|id)|invoice\s*(no|number)|trace\s*(no|number)?|control\s*(no|number)?)\b/i;
+    const labelPattern = /\b(reference(?:\s*(?:no|number|id|code)\b)?|ref\.?\s*(no|number|id)?|transaction\s*(no|id|number|ref|reference)|transfer\s*(no|id)|invoice\s*(no|number)|trace\s*(no|number)?|control\s*(no|number)?)\b\.?/i;
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
       const label = labelPattern.exec(line);
       if (!label) continue;
 
       const afterLabel = line.slice(label.index + label[0].length);
+      const inline = referenceFromValue(afterLabel);
+      // A 13-digit GCash reference can wrap, the rest starting the next line.
+      if (/^\d{6,12}$/.test(inline)) {
+        const rest = String(lines[index + 1] || "").match(/^(\d+(?: \d+)*)/);
+        if (rest && (inline + rest[1].replace(/ /g, "")).length === 13) return inline + rest[1].replace(/ /g, "");
+      }
+      if (inline) return inline;
+      // The label stands alone and the value is on the next line.
+      if (!/[A-Za-z0-9]/.test(afterLabel.replace(/\b(no|number|id)\b/gi, ""))) {
+        const next = referenceFromValue(lines[index + 1]);
+        if (next) return next;
+      }
       const labelledRuns = referenceDigitRuns(afterLabel);
       if (labelledRuns.length) return preferredReference(labelledRuns);
-      const labelledGroups = groupedReference(afterLabel);
-      if (labelledGroups) return labelledGroups;
-
-      const nextLineRuns = referenceDigitRuns(lines[index + 1]);
-      if (nextLineRuns.length) return preferredReference(nextLineRuns);
-      const nextLineGroups = groupedReference(lines[index + 1]);
-      if (nextLineGroups) return nextLineGroups;
-
-      const tokens = afterLabel
-        .replace(/[^A-Za-z0-9]/g, " ")
-        .split(/\s+/)
-        .filter(token => token.length >= 6 && /\d/.test(token));
-      if (tokens.length) return tokens.sort((a, b) => b.length - a.length)[0];
     }
 
     // Fall back to a long digit group that is not a mobile number.
@@ -223,6 +278,9 @@
     const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|transfer successful|transfer|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient)\b/i;
     const isName = value => Boolean(value) &&
       !/^[\d\s+()\-]+$/.test(value) &&
+      !FIELD_LABEL.test(value) &&
+      !/^(mobile|account|number|phone|contact|details|bank)\b/i.test(value) &&
+      !/[*•]/.test(value) &&
       !skip.test(value) &&
       !moneyTokens(value).length &&
       /[A-Za-z]/.test(value);
@@ -233,6 +291,15 @@
       if (/\b(?:sent to|send to|recipient|to)\s*[:\-]?\s*$/i.test(line)) {
         const next = lines[index + 1];
         if (isName(next)) return next.trim();
+      }
+    }
+    // A name printed just above the recipient's number, with no label.
+    const bareMobile = /^(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}$/;
+    for (let index = 1; index < lines.length; index++) {
+      const value = lines[index - 1];
+      if (bareMobile.test(lines[index]) && isName(value) && value.split(/\s+/).length >= 2 &&
+          !/\b(via|send|sent|transfer|successful)\b/i.test(value)) {
+        return value.trim();
       }
     }
     // Fallback: a name-like line just after the amount.
@@ -263,7 +330,7 @@
 
   function parseReceiptText(text) {
     const raw = String(text || "");
-    const lines = cleanLines(raw);
+    const lines = rejoinColumns(cleanLines(raw));
     const amountCandidate = pickAmount(lines);
     const fee = pickFee(lines);
     let amount = amountCandidate ? amountCandidate.amount : null;
@@ -271,7 +338,6 @@
     // remove the fee so the recorded amount is the money actually sent.
     if (amount !== null && fee !== null && amountCandidate &&
         /\btotal\b/.test(amountCandidate.label) &&
-        !/\b(amount sent|you sent|sent amount|sent)\b/.test(amountCandidate.label) &&
         amount > fee) {
       amount = Number((amount - fee).toFixed(2));
     }
@@ -287,12 +353,63 @@
     };
   }
 
+  // Several OCR reads of one screenshot (different sizes and contrast) are
+  // combined field by field: the value most reads agree on wins, and a tie
+  // goes to the read Tesseract was most confident in. A reference read three
+  // or more times at the same length is also settled character by character,
+  // so one misread digit in each read still gives the right reference.
+  function mergeReceiptReads(reads) {
+    const ordered = (reads || []).filter(Boolean).slice()
+      .sort((a, b) => (Number(b.confidence) || 0) - (Number(a.confidence) || 0));
+    const agreed = {};
+    const vote = (field, empty) => {
+      const counts = new Map();
+      for (const read of ordered) {
+        const value = read[field];
+        if (value === null || value === undefined || value === "") continue;
+        const entry = counts.get(value) || { value, count: 0 };
+        entry.count++;
+        counts.set(value, entry);
+      }
+      let best = null;
+      for (const entry of counts.values()) if (!best || entry.count > best.count) best = entry;
+      agreed[field] = Boolean(best && best.count >= 2);
+      return best ? best.value : empty;
+    };
+    let reference = vote("reference", "");
+    if (!agreed.reference) {
+      const sameLength = ordered.map(read => read.reference).filter(value => value && value.length === reference.length);
+      if (sameLength.length >= 3) {
+        reference = Array.from(reference, (_, position) => {
+          const tally = {};
+          for (const value of sameLength) tally[value[position]] = (tally[value[position]] || 0) + 1;
+          return Object.entries(tally).sort((a, b) => b[1] - a[1])[0][0];
+        }).join("");
+        agreed.reference = sameLength.filter(value => value === reference).length >= 2;
+      }
+    }
+    return {
+      amount: vote("amount", null),
+      fee: vote("fee", null),
+      reference,
+      recipient: vote("recipient", ""),
+      mobile: vote("mobile", ""),
+      date: vote("date", ""),
+      status: vote("status", ""),
+      raw: ordered.length ? ordered[0].raw : "",
+      confidence: ordered.length ? ordered[0].confidence : 0,
+      reads: ordered.length,
+      agreed
+    };
+  }
+
   return {
     MAX_AMOUNT,
     normalizeDigits,
     normalizeNumberString,
     parseAmountToken,
     moneyTokens,
-    parseReceiptText
+    parseReceiptText,
+    mergeReceiptReads
   };
 });

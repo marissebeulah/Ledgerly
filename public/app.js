@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.13.1";
+const APP_VERSION = "2.13.2";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -998,43 +998,6 @@ async function handleReceiptFiles(type, files) {
   }
 }
 
-async function readReceiptFromImage(blob, onStatus) {
-  const Tesseract = await loadTesseract();
-  if (!window.LedgerlyReceipt) throw new Error("The receipt reader did not load.");
-  const worker = await Tesseract.createWorker("eng", Tesseract.OEM?.LSTM_ONLY ?? 1, {
-    workerPath: "/vendor/tesseract/worker.min.js",
-    corePath: "/vendor/tesseract/core/tesseract-core-lstm.wasm.js",
-    langPath: "/vendor/tesseract/lang",
-    workerBlobURL: false,
-    gzip: true,
-    logger: message => {
-      if (!onStatus) return;
-      if (message.status === "recognizing text") onStatus("Reading the receipt…", message.progress);
-      else if (message.status === "loading language traineddata") onStatus("Loading the receipt reader (first scan only)…", message.progress);
-      else if (message.status === "loading tesseract core") onStatus("Starting the receipt reader…", message.progress);
-      else if (message.status === "initializing api" || message.status === "initializing tesseract") onStatus("Preparing the receipt reader…", message.progress);
-    }
-  });
-  try {
-    const image = await loadImageElement(blob);
-    const first = await worker.recognize(prepareOcrCanvas(image, false));
-    let parsed = window.LedgerlyReceipt.parseReceiptText(first.data.text);
-    let confidence = first.data.confidence;
-    if (parsed.amount === null) {
-      onStatus?.("Trying a high-contrast pass…");
-      const second = await worker.recognize(prepareOcrCanvas(image, true));
-      const secondParsed = window.LedgerlyReceipt.parseReceiptText(second.data.text);
-      if (secondParsed.amount !== null) {
-        parsed = secondParsed;
-        confidence = second.data.confidence;
-      }
-    }
-    return { ...parsed, confidence };
-  } finally {
-    await worker.terminate();
-  }
-}
-
 function readReviewValues(type) {
   const amount = round2(String(document.getElementById("reviewAmountInput")?.value || "").replace(/[^\d.]/g, ""));
   const fee = Math.max(0, round2(String(document.getElementById("reviewFeeInput")?.value || "").replace(/[^\d.]/g, "")));
@@ -1489,20 +1452,48 @@ function loadImageElement(blob) {
   });
 }
 
-function prepareOcrCanvas(image, invert) {
-  const longest = Math.max(image.naturalWidth, image.naturalHeight);
-  const scale = longest < 1200 ? Math.min(2.5, 1600 / longest) : 1;
+// How a screenshot is read. Screenshots arrive at every size: a phone's own
+// 1080-pixel capture, or a 400–600-pixel copy squeezed by a chat app.
+// Tesseract reads best when text is about 20–60 pixels tall: it drops a
+// 90-pixel headline amount outright, and small print loses digits. So each
+// screenshot is read more than once, at different sizes, and the reads are
+// merged field by field (see mergeReceiptReads / mergeBalanceReads): the value
+// most reads agree on wins.
+const OCR_PLANS = [
+  // Sparse-text layout at a size where headline amounts fit: finds the big
+  // "₱500.00" that block layout skips, and keeps body text about 25 pixels tall.
+  { width: 760, psm: 11 },
+  // Block layout with more pixels: keeps each label beside its value.
+  { width: 1000 },
+  // Local contrast as one column of rows, most pixels: light text on dark or
+  // coloured backgrounds becomes dark on white, faint grey labels darken.
+  { width: 1280, contrast: true, psm: 4 }
+];
+// Megapixels a single read may use; long scrolling screenshots are scaled down.
+const OCR_MAX_PIXELS = 6000000;
+
+function prepareOcrCanvas(image, plan = {}) {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  let scale = Math.min(3, (plan.width || width) / width);
+  scale = Math.min(scale, Math.sqrt(OCR_MAX_PIXELS / (width * height)));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("This browser cannot read screenshots.");
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
   const data = pixels.data;
-  for (let index = 0; index < data.length; index += 4) {
-    const gray = Math.round(0.299 * data[index] + 0.587 * data[index + 1] + 0.114 * data[index + 2]);
-    const value = invert ? 255 - gray : gray;
+  const gray = new Uint8ClampedArray(canvas.width * canvas.height);
+  for (let index = 0, pixel = 0; index < data.length; index += 4, pixel++) {
+    gray[pixel] = 0.299 * data[index] + 0.587 * data[index + 1] + 0.114 * data[index + 2];
+  }
+  const output = plan.contrast ? normalizeLocalContrast(gray, canvas.width, canvas.height) : gray;
+  for (let index = 0, pixel = 0; index < data.length; index += 4, pixel++) {
+    const value = plan.invert ? 255 - output[pixel] : output[pixel];
     data[index] = value;
     data[index + 1] = value;
     data[index + 2] = value;
@@ -1511,9 +1502,93 @@ function prepareOcrCanvas(image, invert) {
   return canvas;
 }
 
-async function readBalanceFromImage(blob, onStatus) {
+// Stretches each neighbourhood between its darkest and lightest pixel so the
+// text is black on white, whatever its colours. A neighbourhood whose
+// background is dark (dark mode, a coloured header) is flipped first. Block
+// statistics keep it fast enough for a phone: the min, max and mean of 16-pixel
+// blocks, widened to their 5×5 neighbourhood (about 80 pixels) and blended
+// between block centres.
+function normalizeLocalContrast(gray, width, height) {
+  const size = 16;
+  const columns = Math.ceil(width / size);
+  const rows = Math.ceil(height / size);
+  const blockMin = new Uint8Array(columns * rows).fill(255);
+  const blockMax = new Uint8Array(columns * rows);
+  const blockSum = new Float64Array(columns * rows);
+  const blockCount = new Uint32Array(columns * rows);
+  for (let y = 0; y < height; y++) {
+    const row = ((y / size) | 0) * columns;
+    for (let x = 0; x < width; x++) {
+      const value = gray[y * width + x];
+      const block = row + ((x / size) | 0);
+      if (value < blockMin[block]) blockMin[block] = value;
+      if (value > blockMax[block]) blockMax[block] = value;
+      blockSum[block] += value;
+      blockCount[block]++;
+    }
+  }
+  const reach = 2;
+  const low = new Float32Array(columns * rows);
+  const high = new Float32Array(columns * rows);
+  const mean = new Float32Array(columns * rows);
+  for (let by = 0; by < rows; by++) {
+    for (let bx = 0; bx < columns; bx++) {
+      let min = 255, max = 0, sum = 0, count = 0;
+      for (let dy = -reach; dy <= reach; dy++) {
+        const ny = by + dy;
+        if (ny < 0 || ny >= rows) continue;
+        for (let dx = -reach; dx <= reach; dx++) {
+          const nx = bx + dx;
+          if (nx < 0 || nx >= columns) continue;
+          const block = ny * columns + nx;
+          if (blockMin[block] < min) min = blockMin[block];
+          if (blockMax[block] > max) max = blockMax[block];
+          sum += blockSum[block];
+          count += blockCount[block];
+        }
+      }
+      const block = by * columns + bx;
+      low[block] = min;
+      high[block] = max;
+      mean[block] = sum / Math.max(1, count);
+    }
+  }
+  const sample = (grid, gx, gy) => {
+    const x0 = Math.max(0, Math.min(columns - 1, Math.floor(gx)));
+    const y0 = Math.max(0, Math.min(rows - 1, Math.floor(gy)));
+    const x1 = Math.min(columns - 1, x0 + 1);
+    const y1 = Math.min(rows - 1, y0 + 1);
+    const fx = Math.max(0, Math.min(1, gx - x0));
+    const fy = Math.max(0, Math.min(1, gy - y0));
+    const top = grid[y0 * columns + x0] * (1 - fx) + grid[y0 * columns + x1] * fx;
+    const bottom = grid[y1 * columns + x0] * (1 - fx) + grid[y1 * columns + x1] * fx;
+    return top * (1 - fy) + bottom * fy;
+  };
+  const output = new Uint8ClampedArray(width * height);
+  for (let y = 0; y < height; y++) {
+    const gy = (y + 0.5) / size - 0.5;
+    for (let x = 0; x < width; x++) {
+      const gx = (x + 0.5) / size - 0.5;
+      const lo = sample(low, gx, gy);
+      const hi = sample(high, gx, gy);
+      const range = hi - lo;
+      const value = gray[y * width + x];
+      if (range < 40) {
+        output[y * width + x] = 255;
+        continue;
+      }
+      // Text is the minority of a neighbourhood, so its mean sits near the background.
+      const darkBackground = sample(mean, gx, gy) - lo < hi - sample(mean, gx, gy);
+      const ink = darkBackground ? (hi - value) / range : (value - lo) / range;
+      output[y * width + x] = 255 * Math.min(1, Math.max(0, (ink - 0.15) / 0.7));
+    }
+  }
+  return output;
+}
+
+async function createOcrWorker(labels, onStatus, plans) {
   const Tesseract = await loadTesseract();
-  if (!window.LedgerlyBalance) throw new Error("The balance reader did not load.");
+  let pass = 0;
   const worker = await Tesseract.createWorker("eng", Tesseract.OEM?.LSTM_ONLY ?? 1, {
     workerPath: "/vendor/tesseract/worker.min.js",
     corePath: "/vendor/tesseract/core/tesseract-core-lstm.wasm.js",
@@ -1523,34 +1598,77 @@ async function readBalanceFromImage(blob, onStatus) {
     logger: message => {
       if (!onStatus) return;
       if (message.status === "recognizing text") {
-        onStatus("Reading the balance…", message.progress);
-      } else if (message.status === "loading language traineddata") {
-        onStatus("Loading the balance reader (first scan only)…", message.progress);
-      } else if (message.status === "loading tesseract core") {
-        onStatus("Starting the balance reader…", message.progress);
-      } else if (message.status === "initializing api" || message.status === "initializing tesseract") {
-        onStatus("Preparing the balance reader…", message.progress);
-      }
+        onStatus(pass > 1 ? labels.again : labels.reading, ((pass - 1) + (message.progress || 0)) / plans);
+      } else if (message.status === "loading language traineddata") onStatus(labels.loading, message.progress);
+      else if (message.status === "loading tesseract core") onStatus(labels.starting, message.progress);
+      else if (message.status === "initializing api" || message.status === "initializing tesseract") onStatus(labels.preparing, message.progress);
     }
   });
+  return {
+    async read(image, plan) {
+      pass++;
+      // Page segmentation: 3 finds blocks itself; 4 and 6 read the page as one
+      // column of rows, which keeps a big headline amount that 3 can skip.
+      await worker.setParameters({ tessedit_pageseg_mode: String(plan.psm || 3) });
+      const result = await worker.recognize(prepareOcrCanvas(image, plan));
+      return { text: result.data.text || "", confidence: Number(result.data.confidence) || 0 };
+    },
+    terminate: () => worker.terminate()
+  };
+}
+
+// Reads with each plan in turn and stops as soon as two reads agree on the
+// fields that matter, so a clear screenshot costs two reads and a hard one three.
+async function readScreenshot(blob, { labels, onStatus, parse, merge, settled }) {
+  const worker = await createOcrWorker(labels, onStatus, OCR_PLANS.length);
   try {
     const image = await loadImageElement(blob);
-    const first = await worker.recognize(prepareOcrCanvas(image, false));
-    let parsed = window.LedgerlyBalance.parseBalanceText(first.data.text);
-    let confidence = first.data.confidence;
-    if (parsed.amount === null || parsed.score < 5) {
-      onStatus?.("Trying a high-contrast pass…");
-      const second = await worker.recognize(prepareOcrCanvas(image, true));
-      const secondParsed = window.LedgerlyBalance.parseBalanceText(second.data.text);
-      if (secondParsed.amount !== null && (parsed.amount === null || secondParsed.score > parsed.score)) {
-        parsed = secondParsed;
-        confidence = second.data.confidence;
-      }
+    const reads = [];
+    for (const plan of OCR_PLANS) {
+      const { text, confidence } = await worker.read(image, plan);
+      reads.push({ ...parse(text), confidence });
+      if (reads.length >= 2 && settled(merge(reads))) break;
     }
-    return { ...parsed, confidence };
+    return merge(reads);
   } finally {
     await worker.terminate();
   }
+}
+
+async function readReceiptFromImage(blob, onStatus) {
+  if (!window.LedgerlyReceipt) throw new Error("The receipt reader did not load.");
+  const { parseReceiptText, mergeReceiptReads } = window.LedgerlyReceipt;
+  return readScreenshot(blob, {
+    onStatus,
+    labels: {
+      reading: "Reading the receipt…",
+      again: "Checking the receipt again…",
+      loading: "Loading the receipt reader (first scan only)…",
+      starting: "Starting the receipt reader…",
+      preparing: "Preparing the receipt reader…"
+    },
+    parse: parseReceiptText,
+    merge: mergeReceiptReads,
+    settled: merged => merged.agreed.amount && merged.agreed.reference
+  });
+}
+
+async function readBalanceFromImage(blob, onStatus) {
+  if (!window.LedgerlyBalance) throw new Error("The balance reader did not load.");
+  const { parseBalanceText, mergeBalanceReads } = window.LedgerlyBalance;
+  return readScreenshot(blob, {
+    onStatus,
+    labels: {
+      reading: "Reading the balance…",
+      again: "Checking the balance again…",
+      loading: "Loading the balance reader (first scan only)…",
+      starting: "Starting the balance reader…",
+      preparing: "Preparing the balance reader…"
+    },
+    parse: parseBalanceText,
+    merge: mergeBalanceReads,
+    settled: merged => merged.agreed
+  });
 }
 
 async function readSharedBalance() {

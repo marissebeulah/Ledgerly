@@ -11,7 +11,8 @@
   else root.LedgerlyBalance = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const MAX_BALANCE = 1000000000; // ₱1,000,000,000.00
-  const CURRENCY = "(?:PHP|Php|php|PhP|₱|₽|P|F)";
+  // OCR reads the peso sign as P, F, £, $ or €; on a wallet screen all mean pesos.
+  const CURRENCY = "(?:PHP|Php|php|PhP|₱|₽|£|\\$|€|P|F)";
 
   // Characters Tesseract commonly confuses with digits. Only applied inside
   // tokens that already look like an amount, never to whole words.
@@ -84,9 +85,10 @@
       );
       let match;
       while ((match = tokenPattern.exec(line))) {
-        const raw = match[0].trim();
+        const raw = match[0].trim().replace(/[,.]+$/, "");
         const hasCurrency = Boolean(match[1]);
-        const hasSeparator = /[,.]/.test(match[2] || "");
+        // A trailing comma or period is punctuation ("Dec 3, 2026"), not a separator.
+        const hasSeparator = /[,.]/.test((match[2] || "").replace(/[,.]+$/, ""));
         if (!hasCurrency && !hasSeparator) continue;
 
         const normalized = normalizeDigits(match[2] || "");
@@ -130,12 +132,35 @@
     return { amount: best.amount, score: best.score, raw: best.raw, alternatives };
   }
 
+  // Several OCR reads of one screenshot are combined: the balance most reads
+  // found wins, then the one scored highest. "agreed" says two reads matched.
+  function mergeBalanceReads(reads) {
+    const found = (reads || []).filter(read => read && read.amount !== null);
+    if (!found.length) return { amount: null, score: 0, raw: "", alternatives: [], agreed: false, reads: (reads || []).length };
+    const tally = new Map();
+    for (const read of found) {
+      const entry = tally.get(read.amount) || { read, count: 0 };
+      entry.count++;
+      if (read.score > entry.read.score) entry.read = read;
+      tally.set(read.amount, entry);
+    }
+    const ranked = [...tally.values()].sort((a, b) => b.count - a.count || b.read.score - a.read.score);
+    const best = ranked[0];
+    const alternatives = [];
+    for (const entry of ranked.slice(1)) alternatives.push({ amount: entry.read.amount, score: entry.read.score, raw: entry.read.raw });
+    for (const alternative of best.read.alternatives || []) {
+      if (alternative.amount !== best.read.amount && !alternatives.some(item => item.amount === alternative.amount)) alternatives.push(alternative);
+    }
+    return { ...best.read, alternatives: alternatives.slice(0, 3), agreed: best.count >= 2, reads: (reads || []).length };
+  }
+
   return {
     MAX_BALANCE,
     normalizeDigits,
     normalizeNumberString,
     parseAmountToken,
     extractCandidates,
-    parseBalanceText
+    parseBalanceText,
+    mergeBalanceReads
   };
 });

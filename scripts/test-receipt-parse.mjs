@@ -152,6 +152,97 @@ Transaction reference 98765432109`,
 Juan Cruz
 PHP 5.00`,
     expect: { reference: "" }
+  },
+  // OCR text as Tesseract really returns it from receipt screenshots.
+  {
+    name: "Total Amount Sent includes the fee; the Amount line is the money sent",
+    text: `Express Send
+Sent via GCash
+Lea Villanueva
++63 999 438 8391
+Amount 10,000.00
+Service Fee 20.00
+Total Amount Sent £10,020.00
+Ref No. 2227 308 379831 Dec 3, 2026 12:30 PM
+Available Balance $29,769.37`,
+    expect: { amount: 10000, fee: 20, reference: "2227308379831", recipient: "Lea Villanueva", mobile: "09994388391" }
+  },
+  {
+    name: "Peso sign read as a dollar or pound sign",
+    text: `Sent successfully
+$5,000.00
+Dec 3, 2026 12:30 PM`,
+    expect: { amount: 5000 }
+  },
+  {
+    name: "A day of the month is not an amount",
+    text: `Transfer details
+Amount
+Sent to
+Juan Dela Cruz
+Date
+Nov 30, 2026 10:02 AM`,
+    expect: { amount: null }
+  },
+  {
+    name: "A reference keeps its letter prefix",
+    text: `Transaction ID
+GT55827173047854
+Date`,
+    expect: { reference: "GT55827173047854" }
+  },
+  {
+    name: "Letter-and-digit groups are not cut down to their digits",
+    text: `Reference ID 8B65 A588 4166
+Earn 2% cashback on your next transfer`,
+    expect: { reference: "8B65A5884166" }
+  },
+  {
+    name: "A date glued to the reference is dropped",
+    text: `Ref No. 3988 400 344518Dec 1, 2026 8:47 PM`,
+    expect: { reference: "3988400344518" }
+  },
+  {
+    name: "O and l inside a reference are read as 0 and 1",
+    text: `Reference No. 12O4 567 89l123`,
+    expect: { reference: "1204567891123" }
+  },
+  {
+    name: "A wrapped 13-digit reference is joined",
+    text: `Ref No. 1709 756 Nov 30, 2026 10:02
+627263 AM`,
+    expect: { reference: "1709756627263" }
+  },
+  {
+    name: "Labels read as one column and values as another are paired",
+    text: `Transfer Successful
+£250.00
+Transfer to
+Mobile number
+Fee
+Transaction reference
+Date
+Juan Dela Cruz
+09272814168
+£10.00
+585765288326949
+Dec 4, 2026 3:15 PM`,
+    expect: { amount: 250, fee: 10, reference: "585765288326949", recipient: "Juan Dela Cruz", mobile: "09272814168", date: "Dec 4, 2026 3:15 PM" }
+  },
+  {
+    name: "A free fee is zero, on the same line or the next",
+    text: `Recipient
+Ana Reyes
+Fee
+Free`,
+    expect: { fee: 0, recipient: "Ana Reyes" }
+  },
+  {
+    name: "A masked name is not taken as the customer's name",
+    text: `MA*** S.
++63 905 492 2575
+Amount 2,350.00`,
+    expect: { recipient: "", mobile: "09054922575", amount: 2350 }
   }
 ];
 
@@ -170,5 +261,63 @@ for (const testCase of cases) {
   }
 }
 
-console.log(`\n${cases.length - failures}/${cases.length} receipt cases passed`);
+// Several reads of one screenshot are merged field by field.
+const { mergeReceiptReads } = globalThis.LedgerlyReceipt;
+const mergeCases = [
+  {
+    name: "Merge: the value most reads agree on wins",
+    reads: [
+      { amount: 500, reference: "46A0E679D8SE", mobile: "09171234567", confidence: 95 },
+      { amount: 500, reference: "46A0E679D88E", mobile: "09171234567", confidence: 90 },
+      { amount: null, reference: "46A0E679D88E", mobile: "", confidence: 80 }
+    ],
+    expect: { amount: 500, reference: "46A0E679D88E", mobile: "09171234567" }
+  },
+  {
+    name: "Merge: a field only one read found is kept",
+    reads: [{ amount: null, reference: "GT1234567", confidence: 95 }, { amount: 750, reference: "GT1234567", confidence: 90 }],
+    expect: { amount: 750, reference: "GT1234567" }
+  },
+  {
+    name: "Merge: three different reads of a reference settle character by character",
+    reads: [
+      { reference: "1234567890X23", confidence: 90 },
+      { reference: "12345678Y0123", confidence: 92 },
+      { reference: "1Z34567890123", confidence: 94 }
+    ],
+    expect: { reference: "1234567890123" }
+  }
+];
+for (const testCase of mergeCases) {
+  const merged = mergeReceiptReads(testCase.reads);
+  const mismatches = Object.entries(testCase.expect).filter(([key, value]) => merged[key] !== value)
+    .map(([key, value]) => `${key}: expected ${JSON.stringify(value)}, got ${JSON.stringify(merged[key])}`);
+  if (mismatches.length) {
+    failures += 1;
+    console.log(`FAIL  ${testCase.name}`);
+    for (const mismatch of mismatches) console.log(`      ${mismatch}`);
+  } else {
+    console.log(`PASS  ${testCase.name}`);
+  }
+}
+
+// Balance reads.
+await import("../public/balance-parse.js");
+const { parseBalanceText, mergeBalanceReads } = globalThis.LedgerlyBalance;
+const balanceChecks = [
+  ["Balance: a date is not the balance", parseBalanceText("Wallet balance\nLast transfer on Dec 3, 2026").amount, null],
+  ["Balance: peso sign read as £", parseBalanceText("AVAILABLE BALANCE\n£ 12,345.67").amount, 12345.67],
+  ["Balance: two reads that agree win over a higher-scored stray", mergeBalanceReads([
+    { amount: 1234.5, score: 9, raw: "1,234.50", alternatives: [] },
+    { amount: 1284.5, score: 12, raw: "1,284.50", alternatives: [] },
+    { amount: 1234.5, score: 8, raw: "1,234.50", alternatives: [] }
+  ]).amount, 1234.5]
+];
+for (const [name, got, want] of balanceChecks) {
+  if (got === want) console.log(`PASS  ${name}`);
+  else { failures += 1; console.log(`FAIL  ${name}\n      expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); }
+}
+
+const total = cases.length + mergeCases.length + balanceChecks.length;
+console.log(`\n${total - failures}/${total} receipt cases passed`);
 if (failures) process.exit(1);
