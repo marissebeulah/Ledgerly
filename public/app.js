@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.14.2";
+const APP_VERSION = "2.14.3";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -4026,6 +4026,74 @@ window.addEventListener("appinstalled", () => {
 });
 
 refreshInstallUi();
+
+/* ---------- the phone's Back button ---------- */
+
+// Android's Back button (and the back swipe) leaves a web app as soon as its
+// history runs out. Ledgerly keeps one extra history entry, so Back acts inside
+// the app first: it closes an open sheet, goes from Cash-In, Cash-Out or
+// Reports to the dashboard, and from the sign-up form to sign in. On the
+// dashboard or the sign-in screen the first Back only says how to close; a
+// second Back within two seconds closes Ledgerly. Chrome skips history entries
+// a page adds before anyone has touched it, so the entry is added on a touch.
+const BACK_GUARD = "ledgerlyBack";
+const BACK_EXIT_WINDOW_MS = 2000;
+let backGuarded = false;
+let backExitTimer = null;
+
+function armBackGuard() {
+  if (backGuarded || backExitTimer) return;
+  history.pushState({ [BACK_GUARD]: true }, "", location.href);
+  backGuarded = true;
+}
+
+// Does what Back means on the current screen; false when there is nowhere
+// left to go back to inside Ledgerly.
+function handleInAppBack() {
+  if (!modalBackdrop.hidden) {
+    // The sheet's own close button, so anything it does on closing still runs.
+    const close = bottomSheet.querySelector("[data-close], [id^='close']");
+    if (close) close.click();
+    else closeModal();
+    return true;
+  }
+  if (state.user) {
+    if (state.view !== "dashboard") {
+      render("dashboard");
+      return true;
+    }
+    return false;
+  }
+  // Signed out: the sign-up form and the sign-in code step go back to sign
+  // in. Other steps (a new authenticator, recovery codes) stay put.
+  if ((document.getElementById("registerName") && !document.getElementById("totpSecret")) ||
+      document.getElementById("loginVerificationForm")) {
+    showLogin();
+    return true;
+  }
+  return false;
+}
+
+window.addEventListener("popstate", event => {
+  if (event.state && event.state[BACK_GUARD]) {
+    backGuarded = true; // Forward again, onto the guard.
+    return;
+  }
+  if (!backGuarded) return;
+  backGuarded = false;
+  if (handleInAppBack()) {
+    armBackGuard();
+    return;
+  }
+  showToast("Press back again to close Ledgerly");
+  backExitTimer = setTimeout(() => {
+    backExitTimer = null;
+    armBackGuard();
+  }, BACK_EXIT_WINDOW_MS);
+});
+
+["pointerdown", "keydown", "touchstart"].forEach(type =>
+  window.addEventListener(type, armBackGuard, { capture: true, passive: true }));
 
 window.addEventListener("offline", () => {
   state.offline = true;

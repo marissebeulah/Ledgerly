@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - There is no script that seeds the deployed database: the demo account has a publicly known password. Should it ever get there, `PRODUCTION=1` in `wrangler.jsonc` still blocks it from signing in.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.14.2`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.14.3`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
@@ -97,6 +97,7 @@ Ledgerly includes PWA installation support:
 - The installed iPhone app keeps its own sign-in and offline storage, separate from Safari: sign in once more there, and let records waiting to sync in Safari finish first.
 - iPhones cannot share a screenshot into a web app (Web Share Target is Android only), so on iPhone use **Scan screenshot** and pick the screenshot from Photos.
 - Installed mode opens in portrait fullscreen and uses offline shell caching.
+- The phone's **Back** button stays inside Ledgerly: it closes an open sheet, goes from Cash-In, Cash-Out or Reports back to the dashboard, and from the sign-up form back to sign in. On the dashboard or the sign-in screen the first Back shows "Press back again to close Ledgerly"; only a second Back within two seconds closes the app.
 - Fonts, icons, QR libraries, and app assets are self-hosted from `public/`; the app makes no third-party CDN requests and can load its shell while offline.
 - API operations require network connectivity.
 
