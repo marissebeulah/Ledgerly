@@ -309,7 +309,7 @@ Sent to
     name: "Real MariBank receipt: avatar scrap before the name, struck-out fee shown FREE, 6-digit reference",
     text: `© MariBank
 Transaction Receipt
-pHP 999.00
+pHP 750.00
 From
 @ Ana Store R.
 @ MariBank: *******1234
@@ -318,33 +318,33 @@ To
 G-Xchange | GCash
 Acct No.: 09175550505
 Transfer Amount
-PHP 999.00
+PHP 750.00
 Transfer Fee
 PHP-15:00 FREE
 Total Amount
-PHP 999.00
+PHP 750.00
 Reference Number
-074753
+061824
 Transfer Method
 instaFay’
 Transaction Date & Time
-07 Oct 2025, 19:06`,
-    expect: { amount: 999, fee: 0, reference: "074753", mobile: "09175550505", recipient: "Lorna B.delacruz", date: "07 Oct 2025, 19:06" }
+18 Feb 2026, 14:20`,
+    expect: { amount: 750, fee: 0, reference: "061824", mobile: "09175550505", recipient: "Lorna B.delacruz", date: "18 Feb 2026, 14:20" }
   },
   {
     name: "Real MariBank to a GCash account number: no mobile, the account number is not the reference",
     text: `Transaction Details ES
-pHp 350.00
+pHp 425.00
 From
 © MariBank:
 To c kr
 G-Xchange / GCash
-Acct No.: ABCD4EF5GHI0J924KLM
-Transfer Amount PHP 350.00
-Reference Number 430215
+Acct No.: ABCD4EF5GHI0K731MNP
+Transfer Amount PHP 425.00
+Reference Number 520731
 Transfer Method instaFay’
-Transaction Date & Time 02 Apr 2026, 17:02`,
-    expect: { amount: 350, reference: "430215", mobile: "", date: "02 Apr 2026, 17:02" }
+Transaction Date & Time 11 Jan 2026, 09:45`,
+    expect: { amount: 425, reference: "520731", mobile: "", date: "11 Jan 2026, 09:45" }
   },
   {
     name: "Real MariBank transfer result: '(o)' avatar on the name, sender's account not a mobile",
@@ -366,66 +366,66 @@ Processing Time Realtime`,
   },
   {
     name: "Real GoTyme transfer with the labels hidden: lettered reference, date with 'at'",
-    text: `2:21
+    text: `9:15
 Transferred
-£15,770.00
+£12,340.00
 Share
 Instant tri
 GOtyme
 Thank
 you
-$15,770.00
+$12,340.00
 £0.00
-£15,770.00
-ITR260314000000001
-March 14, 2026 at 2:21PM`,
-    expect: { amount: 15770, reference: "ITR260314000000001", recipient: "", date: "March 14, 2026 at 2:21PM" }
+£12,340.00
+ITR250101000000001
+January 5, 2026 at 9:15AM`,
+    expect: { amount: 12340, reference: "ITR250101000000001", recipient: "", date: "January 5, 2026 at 9:15AM" }
   },
   {
     name: "Real GoTyme InstaPay: masked names, Trace ID used when no reference shows",
     text: `Transferred
-£3,000.00
+£2,500.00
 Share
 Instant transfer
 instaFay
 To
-MA**A CHkkskskkk N*
-FRA FHF K KK K\\/Q\\/Q
+JO**N DEkkskskkk R*
+FHF FHF K KK 4821
 G-Xchange, Inc (GCash)
 From
-SER Akkokk \\fhkskokskokkok
+ANA Bkkokk Ckskokskokkok
 GoTyme Bank
 Transfer amount
-£3,000.00
+£2,500.00
 Fee
 £0.00
 Total
-£3,000.00
-Trace ID 929012`,
-    expect: { amount: 3000, fee: 0, reference: "929012", mobile: "", recipient: "" }
+£2,500.00
+Trace ID 555012`,
+    expect: { amount: 2500, fee: 0, reference: "555012", mobile: "", recipient: "" }
   },
   {
     name: "GoTyme with both a Trace ID and a Reference No.: the reference wins",
     text: `Transfer amount P500.00
-Trace ID 929012
-Reference No. ITR260314000000002`,
-    expect: { reference: "ITR260314000000002" }
+Trace ID 555012
+Reference No. ITR250101000000002`,
+    expect: { reference: "ITR250101000000002" }
   },
   {
     name: "Real GoTyme refund: a number in the description is not the reference",
     text: `Adjustment
-$53,617.95
+$41,250.50
 To
 ANA CRUZ
 GoTyme Bank
 Description
 REFUND OF CARD TRANSACTION
-JUN 25 2025 TRAN
-385176000000264
+MAY 10 2025 TRAN
+400000000000264
 Reference No.
 Date
-06 Aug 2025 at 8:42 PM`,
-    expect: { amount: 53617.95, reference: "", date: "06 Aug 2025 at 8:42 PM" }
+20 Jun 2025 at 6:30 PM`,
+    expect: { amount: 41250.50, reference: "", date: "20 Jun 2025 at 6:30 PM" }
   }
 ];
 

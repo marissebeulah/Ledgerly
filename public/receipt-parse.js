@@ -268,7 +268,7 @@
       }
     });
     const usable = lines.filter((line, index) => !ignored.has(index));
-    // Fall back to a reference with a letter prefix ("ITR260314062148001"),
+    // Fall back to a reference with a letter prefix ("ITR250101000000001"),
     // read when OCR separated it from its label…
     for (const line of usable) {
       const prefixed = line.match(/(?:^|\s)([A-Z]{2,4}\d{10,20})(?=\s|$)/);
