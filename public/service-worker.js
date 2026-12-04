@@ -1,4 +1,4 @@
-const CACHE_NAME = "ledgerly-shell-v19";
+const CACHE_NAME = "ledgerly-shell-v21";
 const SHARE_CACHE = "ledgerly-share-v1";
 const SHARE_IMAGE_KEY = "/__shared-balance-image";
 const SHARE_TEXT_KEY = "/__shared-balance-text";
@@ -126,9 +126,11 @@ self.addEventListener("fetch", event => {
   if (url.pathname.startsWith("/vendor/tesseract/")) return;
 
   if (url.pathname.startsWith("/api/")) {
+    // The header lets the app tell "no connection" apart from a server error,
+    // so it can save new transactions on the phone and sync them later.
     event.respondWith(fetch(event.request).catch(() => new Response(
       JSON.stringify({ error: "Ledgerly is offline. Reconnect to sync changes." }),
-      { status: 503, headers: { "Content-Type": "application/json" } }
+      { status: 503, headers: { "Content-Type": "application/json", "X-Ledgerly-Offline": "1" } }
     )));
     return;
   }

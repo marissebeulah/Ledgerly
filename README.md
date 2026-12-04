@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.11.1`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.12.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
@@ -98,7 +98,7 @@ Do not run `npm run db:seed` against a deployed database: the seed creates an ac
 
 ## Account security
 
-Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly then shows a QR code: scan it with any authenticator app (Google Authenticator, Authy, Microsoft Authenticator, 1Password, …) and enter the 6-digit code it displays. The account exists only once that code is confirmed, and every future sign-in asks for the current code after the password.
+Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly then shows a QR code: scan it with any authenticator app (Google Authenticator, Authy, Microsoft Authenticator, 1Password, …) and enter the 6-digit code it displays. The account exists only once that code is confirmed, and every future sign-in asks for the current code after the password. An account whose setup was started but never confirmed cannot sign in with the password alone; signing up again with the same email and password shows a new QR code.
 
 This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in the Worker:
 
@@ -113,7 +113,9 @@ Enrollment also issues eight one-time backup codes, shown once under the QR code
 
 Codes are shown only once, so save them when they appear. If they are lost, **Backup recovery codes** in **Profile & Security** issues a fresh set and invalidates the old ones (limited to 5 requests per hour); the button also shows how many unused codes remain. Signing up again with the same email before confirming enrollment restarts setup with new codes.
 
-Changing phones? **Replace authenticator app** in the same menu asks for your password, then shows a new QR code and a new set of recovery codes. The old entry in your authenticator app stops working as soon as the new code is confirmed.
+Changing phones? **Replace authenticator app** in the same menu asks for your password, then shows a new QR code and a new set of recovery codes. The new secret is held as pending: two-factor sign-in stays on and the old entry in your authenticator app keeps working until the new code is confirmed. Confirming it switches over and signs out every other device.
+
+Signing up again with an email whose account has no second factor is refused unless the password matches that account, or the account is an empty signup with no wallet details or transactions. This stops anyone who knows the email from re-enrolling the account and taking over its ledger.
 
 ### If everything is lost
 
@@ -124,7 +126,7 @@ npx wrangler d1 execute ledgerly --remote \
   --command "UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE email = 'you@example.com'"
 ```
 
-Then register the same email again to re-enroll a new authenticator. Deleting the account's rows also works, at the cost of its transaction history.
+Then sign in with the password alone and choose **Replace authenticator app** (or register the same email again **with the same password**) to enroll a new authenticator. Until that is done the account signs in with its password only, so finish it right away. Deleting the account's rows also works, at the cost of its transaction history.
 
 The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; it turns amber at two codes or fewer and red at zero. **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
 
@@ -183,7 +185,11 @@ Choose **Wallet & QR** on the dashboard to save the GCash account name and mobil
 
 This is still a best-effort reader, not a GCash API. A web app cannot read another app's screen, and GCash does not publish a balance API. If GCash blocks screenshots on a particular screen, the OCR step has nothing to read and the amount must be entered manually. Fully automatic background syncing would require a separate native Android app with an Accessibility Service (and would depend on GCash's terms and on that screen being readable); Ledgerly does not include one.
 
-For cash-in, tap **Open GCash**, complete **Send Money**, then download or screenshot the GCash receipt and close GCash. Back in Ledgerly, tap **Add receipt** and pick the screenshot: the receipt is read on-device, then Ledgerly asks whether the customer included the fee. The review sheet shows the fee math and a Ledgerly receipt preview, and everything can be edited before recording. For cash-out, show the saved QR for the customer to scan, then add the received GCash receipt the same way; the cash to hand is the receipt amount minus the fee. The app shortcut may open GCash at its home screen instead of pre-filling a recipient or amount.
+For cash-in, step 1 is a calculator: enter the cash the customer hands you and whether the service fee is included in it. Ledgerly shows exactly how much to **send in GCash**, the fee you keep, and the cash to collect (₱1,000 with the fee included and a ₱10 fee → send ₱990; with the fee on top → send ₱1,000 and collect ₱1,010). Then tap **Open GCash**, complete **Send Money** for that amount, download or screenshot the receipt, and tap **Add receipt**. The receipt is read on-device and the review sheet fills in the amount, fee, customer and GCash reference; it warns if the receipt amount differs from the plan.
+
+The amount recorded is always the amount on the GCash receipt, because that is what actually left (cash-in) or reached (cash-out) the wallet, so Ledgerly's balance stays in step with GCash. The fee only changes the cash: collected on top of a cash-in (customer pays receipt + fee), kept back on a cash-out (cash to hand = receipt − fee). For cash-out, show the saved QR for the customer to scan, then add the received GCash receipt the same way. The app shortcut may open GCash at its home screen instead of pre-filling a recipient or amount.
+
+The **GCash reference** from the receipt is saved with the record, and a store cannot record the same reference twice: a second attempt is refused and names the existing Ledgerly reference. Spaces and dashes are ignored, so `5011 2233 4455` and `501122334455` match.
 
 Migration `0004_gcash_only.sql` carries over each user's GCash balance and permanently drops the old `bank_accounts` and `user_rail_balances` tables. Back up the database first if those legacy records must be retained elsewhere. Previous transactions remain in the ledger with their original rail labels; new transactions are recorded as GCash.
 
@@ -193,7 +199,31 @@ Choose **Service fees** on the dashboard, or **Edit** next to Service fees in Pr
 
 ## Reports
 
-Choose **From date** and **To date** to view an inclusive transaction date range. CSV exports retain the original rail label on historical transactions and add fee-audit columns: the tier the amount falls in under the current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
+Choose **From date** and **To date** to view an inclusive transaction date range. Dates and times are in Philippine time (UTC+8): timestamps are stored in UTC, and the server converts them for date filters, "today", and the CSV, so a cash-in at 1:30 AM is reported on that day. Set the Worker variable `UTC_OFFSET_MINUTES` to use another offset.
+
+The Cash-In, Cash-Out and Fees totals are calculated by the server over the whole range. The list shows the latest 500 records; when a range has more, a note says so and **Export** gives the full list.
+
+CSV exports retain the original rail label on historical transactions and include the GCash reference, the cash that moved through the drawer, who recorded each record, local time, and void details, plus fee-audit columns: the tier the amount falls in under the current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
+
+### Voiding a record
+
+A record entered by mistake (a duplicate, a wrong amount) can be voided from the ledger with a reason. It stays in the ledger marked **Voided** with who voided it and why, drops out of every total and the shift's expected cash, and its effect on the recorded GCash balance is undone. Its GCash reference is freed, so the transaction can be recorded again correctly. The owner can void any record; a cashier can void only their own.
+
+## Cash drawer shifts
+
+**Open shift** on the dashboard asks for the cash in the drawer. While the shift is open, the dashboard shows the expected drawer cash: starting cash + cash collected on cash-ins (receipt + fee) − cash handed out on cash-outs (receipt − fee). **Close shift** asks for the counted cash and shows whether the drawer balances or is over or short; the result is kept in **Shift history** (owners see every cashier's shifts, cashiers their own). Each cashier has their own shift, and a shift cannot be closed while records are still waiting to sync on that phone.
+
+## Team: cashiers sharing one GCash wallet
+
+Each account belongs to a store. The person who signs up without an invite code becomes the store's **owner**; migration `0007_stores_shifts_offline.sql` made every existing account the owner of its own store, with its wallet, fees and ledger unchanged.
+
+The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, and sets up their own password and authenticator. Codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallet and ledger; only the owner can change the wallet, QR, fees and team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
+
+## Recording while offline
+
+If the phone has no connection when a cash-in or cash-out is recorded, Ledgerly saves it on the phone (browser storage), shows the receipt marked **Waiting to sync**, and a banner counts what is waiting. Records upload automatically when the connection returns, keeping the time they were made. Each carries a unique id, so a retry is never stored twice. A record the server refuses (for example a duplicate GCash reference, or a cash-in above the recorded balance) stays on the phone marked **needs attention** until it is retried after a balance sync, or discarded.
+
+A phone that was signed in also opens offline on its last saved data, so recording can continue. Viewing reports, exporting, shifts and settings need a connection. Signing out keeps unsynced records on the phone; they upload at the next sign-in to the same account there.
 
 ## Free-plan notes
 

@@ -116,6 +116,8 @@ function publicUser(user) {
     phoneVerified: Boolean(user.phone_verified),
     twoFactorEnabled: Boolean(user.totp_enabled),
     role: user.role,
+    isOwner: user.role === "owner",
+    storeId: user.store_id || null,
     createdAt: user.created_at
   };
 }
@@ -181,7 +183,7 @@ async function getSession(c) {
   if (!token) return null;
   const user = await c.env.DB
     .prepare(`
-      SELECT u.id, u.name, u.email, u.phone, u.phone_verified, u.totp_enabled, u.role, u.created_at
+      SELECT u.id, u.name, u.email, u.phone, u.phone_verified, u.totp_enabled, u.role, u.created_at, u.store_id
       FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ? AND s.expires_at > datetime('now')
     `)
@@ -189,13 +191,22 @@ async function getSession(c) {
     .first();
   if (!user) return null;
   if (c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL) return null;
+  if (user.role === "removed") return null;
   return user;
 }
 
 const requireAuth = async (c, next) => {
   const user = await getSession(c);
   if (!user) return c.json({ error: "Please sign in." }, 401);
+  if (!user.store_id) return c.json({ error: "Finish setting up your account first." }, 403);
   c.set("user", user);
+  await next();
+};
+
+const requireOwner = async (c, next) => {
+  if (c.get("user").role !== "owner") {
+    return c.json({ error: "Only the store owner can change this." }, 403);
+  }
   await next();
 };
 
@@ -351,7 +362,54 @@ app.use("*", async (c, next) => {
 /* ---------- authentication routes ---------- */
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const USER_SELECT = "id, name, email, phone, phone_verified, role, created_at, totp_enabled";
+
+const USER_SELECT = "id, name, email, phone, phone_verified, role, created_at, totp_enabled, store_id";
+
+// True once an account holds anything worth protecting: a transaction it
+// recorded, or (for an owner) a store wallet with details, QR, fees or balance.
+async function accountHasData(db, userId) {
+  const row = await db.prepare(`
+    SELECT
+      EXISTS(SELECT 1 FROM transactions WHERE user_id = ?1) AS has_transactions,
+      EXISTS(
+        SELECT 1 FROM stores s JOIN gcash_wallets w ON w.store_id = s.id
+        WHERE s.owner_user_id = ?1 AND (
+          w.display_name != '' OR w.mobile != '' OR w.qr_data != '' OR w.fee_rules != '' OR w.balance_cents != 0
+        )
+      ) AS has_wallet
+  `).bind(userId).first();
+  return Boolean(row && (row.has_transactions || row.has_wallet));
+}
+
+// Sign-in is refused for a removed cashier, and for an account whose
+// authenticator setup was started but never confirmed (it would otherwise
+// sign in with the password alone). Returns an error message or "".
+function signInBlock(user) {
+  if (user.role === "removed") return "This account was removed from its store. Ask the store owner for a new invite.";
+  if (!user.totp_enabled && user.totp_secret) {
+    return "Finish setting up your authenticator app first: choose Create a new account and use the same email and password to get a new QR code.";
+  }
+  return "";
+}
+
+const INVITE_TTL_DAYS = 7;
+
+function generateInviteCode() {
+  const raw = base32Encode(crypto.getRandomValues(new Uint8Array(7)));
+  return `${raw.slice(0, 5)}-${raw.slice(5, 10)}`;
+}
+
+async function hashInviteCode(code) {
+  return sha256Hex(`invite:${normalizeRecoveryCode(code)}`);
+}
+
+async function findInvite(db, code) {
+  if (!normalizeRecoveryCode(code)) return null;
+  return db.prepare(`
+    SELECT id, store_id FROM store_invites
+    WHERE code_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
+  `).bind(await hashInviteCode(code)).first();
+}
 
 app.post("/api/auth/login", async c => {
   const body = await readBody(c);
@@ -369,6 +427,8 @@ app.post("/api/auth/login", async c => {
     return c.json({ error: "Invalid email or password." }, 401);
   }
   rateLimits.delete(rateKey);
+  const blocked = signInBlock(user);
+  if (blocked) return c.json({ error: blocked }, 403);
   if (user.totp_enabled && user.totp_secret) {
     return c.json({ verificationRequired: true, method: "totp", email: user.email });
   }
@@ -393,6 +453,7 @@ app.post("/api/auth/login/verify", async c => {
   if (!user || !user.totp_enabled || !validPassword || (c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL)) {
     return c.json({ error: "The sign-in verification could not be completed." }, 401);
   }
+  if (signInBlock(user)) return c.json({ error: signInBlock(user) }, 403);
   const matchedStep = await verifyTotpCode(user.totp_secret, code, user.totp_last_step);
   if (!matchedStep) {
     return c.json({ error: "That code is not valid. Codes change every 30 seconds, so try the current one." }, 401);
@@ -431,12 +492,39 @@ app.post("/api/auth/register", async c => {
   const weakPassword = passwordError(password);
   if (weakPassword) return c.json({ error: weakPassword }, 400);
 
+  const inviteCode = String(body.inviteCode || "").trim();
+
   const existing = await c.env.DB
-    .prepare("SELECT id, totp_enabled FROM users WHERE email = ?")
+    .prepare("SELECT id, totp_enabled, password_hash, store_id, role FROM users WHERE email = ?")
     .bind(email)
     .first();
-  if (existing && existing.totp_enabled) {
+  if (existing && (existing.totp_enabled || existing.role === "removed")) {
     return c.json({ error: "An account with this email already exists." }, 409);
+  }
+  // An account without a second factor may only be re-enrolled by someone who
+  // knows its password, unless it is an empty, never-used signup. Otherwise
+  // anyone who knew the email could replace the password and secret and take
+  // over the account's ledger.
+  const passwordMatches = existing ? await verifyPassword(password, existing.password_hash) : false;
+  if (existing && !passwordMatches && (await accountHasData(c.env.DB, existing.id))) {
+    return c.json({ error: "An account with this email already exists." }, 409);
+  }
+  let invite = null;
+  if (inviteCode) {
+    invite = await findInvite(c.env.DB, inviteCode);
+    if (!invite) return c.json({ error: "That invite code is not valid, was already used, or has expired." }, 400);
+  }
+  // Store membership: an invite joins the inviter's store as a cashier. A
+  // restart keeps its membership only when the password matches, so nobody can
+  // take over a pending cashier's seat by re-registering their email. Anyone
+  // else gets a new store of their own when they confirm the authenticator.
+  let storeId = null;
+  let role = "cashier";
+  if (invite) {
+    storeId = invite.store_id;
+  } else if (existing && passwordMatches && existing.store_id) {
+    storeId = existing.store_id;
+    role = existing.role;
   }
   if (phone) {
     const phoneTaken = await c.env.DB
@@ -448,25 +536,35 @@ app.post("/api/auth/register", async c => {
 
   const passwordHash = await hashPassword(password);
   const secret = generateTotpSecret();
+  if (invite) {
+    const claimed = await c.env.DB
+      .prepare("UPDATE store_invites SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL")
+      .bind(invite.id)
+      .run();
+    if (!claimed.meta?.changes) {
+      return c.json({ error: "That invite code is not valid, was already used, or has expired." }, 400);
+    }
+  }
+  const releaseInvite = () => invite
+    ? c.env.DB.prepare("UPDATE store_invites SET used_at = NULL WHERE id = ?").bind(invite.id).run()
+    : null;
   try {
     if (existing) {
       // Restart an enrollment that was never confirmed.
       await c.env.DB.prepare(`
         UPDATE users
-        SET name = ?, phone = ?, password_hash = ?, totp_secret = ?, totp_last_step = 0
-        WHERE id = ?
-      `).bind(name, phone, passwordHash, secret, existing.id).run();
+        SET name = ?, phone = ?, password_hash = ?, totp_secret = ?, totp_last_step = 0,
+            totp_pending_secret = '', store_id = ?, role = ?
+        WHERE id = ? AND totp_enabled = 0
+      `).bind(name, phone, passwordHash, secret, storeId, role, existing.id).run();
     } else {
-      await c.env.DB.batch([
-        c.env.DB.prepare(`
-          INSERT INTO users (name, email, phone, password_hash, role, totp_secret)
-          VALUES (?, ?, ?, ?, 'cashier', ?)
-        `).bind(name, email, phone, passwordHash, secret),
-        c.env.DB.prepare("INSERT INTO gcash_wallets (user_id) SELECT id FROM users WHERE email = ?")
-          .bind(email)
-      ]);
+      await c.env.DB.prepare(`
+        INSERT INTO users (name, email, phone, password_hash, role, totp_secret, store_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).bind(name, email, phone, passwordHash, role, secret, storeId).run();
     }
   } catch (error) {
+    await releaseInvite();
     if (/UNIQUE constraint failed/i.test(error.message || "")) {
       return c.json({ error: "An account with this email or phone already exists." }, 409);
     }
@@ -474,6 +572,9 @@ app.post("/api/auth/register", async c => {
   }
 
   const enrollment = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
+  if (invite && enrollment) {
+    await c.env.DB.prepare("UPDATE store_invites SET used_by = ? WHERE id = ?").bind(enrollment.id, invite.id).run();
+  }
   const recoveryCodes = enrollment ? await replaceRecoveryCodes(c.env, enrollment.id) : [];
 
   return c.json({
@@ -505,6 +606,7 @@ app.post("/api/auth/login/recovery", async c => {
   if (!user.totp_enabled) {
     return c.json({ error: "This account does not use two-factor sign-in." }, 400);
   }
+  if (signInBlock(user)) return c.json({ error: signInBlock(user) }, 403);
   const match = await c.env.DB
     .prepare("SELECT id FROM recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL")
     .bind(user.id, await hashRecoveryCode(code))
@@ -543,10 +645,25 @@ app.post("/api/auth/register/confirm", async c => {
   if (!matchedStep) {
     return c.json({ error: "That code is not valid yet. Wait for the next code in your app and try again." }, 400);
   }
-  await c.env.DB
-    .prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?")
-    .bind(matchedStep, user.id)
-    .run();
+  const statements = [
+    c.env.DB
+      .prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?")
+      .bind(matchedStep, user.id)
+  ];
+  if (!user.store_id) {
+    // A new owner: the store and its shared GCash wallet are created once the
+    // authenticator is confirmed, so abandoned signups leave nothing behind.
+    statements.push(
+      c.env.DB.prepare("INSERT INTO stores (name, owner_user_id) VALUES (?, ?)").bind(user.name, user.id),
+      c.env.DB.prepare(`
+        UPDATE users SET role = 'owner',
+          store_id = (SELECT id FROM stores WHERE owner_user_id = ?1 ORDER BY id DESC LIMIT 1)
+        WHERE id = ?1
+      `).bind(user.id),
+      c.env.DB.prepare("INSERT INTO gcash_wallets (store_id) SELECT store_id FROM users WHERE id = ?").bind(user.id)
+    );
+  }
+  await c.env.DB.batch(statements);
   const created = await c.env.DB
     .prepare(`SELECT ${USER_SELECT} FROM users WHERE id = ?`)
     .bind(user.id)
@@ -591,13 +708,50 @@ app.post("/api/me/two-factor/reset", requireAuth, async c => {
   if (!user || !(await verifyPassword(password, user.password_hash))) {
     return c.json({ error: "That password is not correct." }, 401);
   }
+  // The new secret waits as pending; the current one (and two-factor sign-in)
+  // stays active until /api/me/two-factor/confirm accepts a code from it.
   const secret = generateTotpSecret();
   await c.env.DB
-    .prepare("UPDATE users SET totp_secret = ?, totp_last_step = 0, totp_enabled = 0 WHERE id = ?")
+    .prepare("UPDATE users SET totp_pending_secret = ? WHERE id = ?")
     .bind(secret, user.id)
     .run();
   const recoveryCodes = await replaceRecoveryCodes(c.env, user.id);
   return c.json({ secret, otpauthUri: otpauthUri(user.email, secret), recoveryCodes });
+});
+
+app.post("/api/me/two-factor/confirm", requireAuth, async c => {
+  const userId = c.get("user").id;
+  if (!allowRequest(`two-factor-confirm:${userId}`, 10, 15 * 60 * 1000)) {
+    return c.json({ error: "Too many verification attempts. Try again later." }, 429);
+  }
+  const body = await readBody(c);
+  const user = await c.env.DB
+    .prepare("SELECT totp_pending_secret FROM users WHERE id = ?")
+    .bind(userId)
+    .first();
+  if (!user || !user.totp_pending_secret) {
+    return c.json({ error: "Start a new authenticator setup first." }, 400);
+  }
+  const matchedStep = await verifyTotpCode(user.totp_pending_secret, body.code, 0);
+  if (!matchedStep) {
+    return c.json({ error: "That code is not valid yet. Wait for the next code in your app and try again." }, 400);
+  }
+  const currentToken = await sha256Hex(getCookie(c, SESSION_COOKIE) || "");
+  const [activated] = await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE users
+      SET totp_secret = totp_pending_secret, totp_pending_secret = '', totp_enabled = 1, totp_last_step = ?
+      WHERE id = ? AND totp_pending_secret = ?
+    `).bind(matchedStep, userId, user.totp_pending_secret),
+    // A new authenticator usually means a new or lost phone: sign out everywhere else.
+    c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ? AND changes() = 1")
+      .bind(userId, currentToken)
+  ]);
+  if (!activated?.meta?.changes) {
+    return c.json({ error: "This setup was replaced. Start a new authenticator setup." }, 409);
+  }
+  const updated = await c.env.DB.prepare(`SELECT ${USER_SELECT} FROM users WHERE id = ?`).bind(userId).first();
+  return c.json(publicUser(updated));
 });
 
 app.post("/api/me/recovery-codes", requireAuth, async c => {
@@ -645,6 +799,29 @@ app.post("/api/auth/logout-all", requireAuth, async c => {
   setSessionCookie(c, "");
   return c.json({ ok: true });
 });
+
+/* ---------- store time ---------- */
+
+// Timestamps are stored in UTC. Reports, "today", receipts and CSV times use
+// the store's local time: Philippine time (UTC+8, no daylight saving) unless
+// UTC_OFFSET_MINUTES is set as a Worker variable.
+function utcOffsetMinutes(env) {
+  const value = Number(env.UTC_OFFSET_MINUTES);
+  return env.UTC_OFFSET_MINUTES !== undefined && Number.isInteger(value) && value >= -720 && value <= 840 ? value : 480;
+}
+
+function localModifier(env) {
+  const minutes = utcOffsetMinutes(env);
+  return `${minutes >= 0 ? "+" : ""}${minutes} minutes`;
+}
+
+function localDate(env, date = new Date()) {
+  return new Date(date.getTime() + utcOffsetMinutes(env) * 60000).toISOString().slice(0, 10);
+}
+
+function sqlTimestamp(date) {
+  return date.toISOString().slice(0, 19).replace("T", " ");
+}
 
 /* ---------- GCash wallet ---------- */
 
@@ -747,6 +924,10 @@ function feeTierRangeLabel(match) {
   return index === 0 ? `Up to ₱${tier.upTo}` : `₱${previous} – ₱${tier.upTo}`;
 }
 
+// The QR image can be ~700 KB, so it is only read by /api/wallet/qr.
+const WALLET_COLUMNS =
+  "store_id, display_name, mobile, balance_cents, balance_synced_at, fee_rules, qr_data != '' AS has_qr";
+
 function publicWallet(row) {
   if (!row) return null;
   return {
@@ -754,31 +935,34 @@ function publicWallet(row) {
     mobile: row.mobile,
     balanceCents: row.balance_cents,
     balanceSyncedAt: row.balance_synced_at,
-    hasQr: Boolean(row.qr_data),
+    hasQr: Boolean(row.has_qr),
     feeRules: feeRulesFromRow(row)
   };
 }
 
-function loadWallet(db, userId) {
-  return db.prepare("SELECT * FROM gcash_wallets WHERE user_id = ?").bind(userId).first();
+function loadWallet(db, storeId) {
+  return db.prepare(`SELECT ${WALLET_COLUMNS} FROM gcash_wallets WHERE store_id = ?`).bind(storeId).first();
 }
 
 app.get("/api/wallet", requireAuth, async c => {
-  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  const wallet = await loadWallet(c.env.DB, c.get("user").store_id);
   return c.json({ wallet: publicWallet(wallet) });
 });
 
 app.get("/api/wallet/qr", requireAuth, async c => {
-  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  const wallet = await c.env.DB
+    .prepare("SELECT qr_data FROM gcash_wallets WHERE store_id = ?")
+    .bind(c.get("user").store_id)
+    .first();
   if (!wallet || !wallet.qr_data) return c.json({ error: "No GCash QR saved yet." }, 404);
   return c.json({ qr: wallet.qr_data });
 });
 
-app.post("/api/wallet", requireAuth, async c => {
+app.post("/api/wallet", requireAuth, requireOwner, async c => {
   const body = await readBody(c);
   const displayName = String(body.displayName || "").trim();
   const mobile = String(body.mobile || "").trim();
-  const qr = body.qr === undefined || body.qr === null ? null : String(body.qr);
+  const qr = body.qr === undefined || body.qr === null ? "" : String(body.qr);
   if (!displayName || displayName.length > 60) {
     return c.json({ error: "Enter the name on your GCash account." }, 400);
   }
@@ -788,33 +972,31 @@ app.post("/api/wallet", requireAuth, async c => {
   if (qr && (!QR_IMAGE_PATTERN.test(qr) || qr.length > MAX_QR_IMAGE_LENGTH)) {
     return c.json({ error: "Upload a PNG, JPEG or WebP image of your GCash QR." }, 400);
   }
-  const userId = c.get("user").id;
-  const current = await loadWallet(c.env.DB, userId);
+  const storeId = c.get("user").store_id;
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (user_id, display_name, mobile, qr_data, balance_cents, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 0, datetime('now'), datetime('now'))
-    ON CONFLICT(user_id) DO UPDATE SET
+    INSERT INTO gcash_wallets (store_id, display_name, mobile, qr_data, created_at, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(store_id) DO UPDATE SET
       display_name = excluded.display_name,
       mobile = excluded.mobile,
-      qr_data = excluded.qr_data,
+      qr_data = CASE WHEN excluded.qr_data = '' THEN gcash_wallets.qr_data ELSE excluded.qr_data END,
       updated_at = datetime('now')
-  `).bind(userId, displayName, mobile, qr || current?.qr_data || "").run();
-  const wallet = await loadWallet(c.env.DB, userId);
+  `).bind(storeId, displayName, mobile, qr).run();
+  const wallet = await loadWallet(c.env.DB, storeId);
   return c.json({ wallet: publicWallet(wallet) });
 });
 
-app.post("/api/fees", requireAuth, async c => {
+app.post("/api/fees", requireAuth, requireOwner, async c => {
   const body = await readBody(c);
   const parsed = normalizeFeeRules(body);
   if (parsed.error) return c.json({ error: parsed.error }, 400);
-  const userId = c.get("user").id;
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (user_id, fee_rules, created_at, updated_at)
+    INSERT INTO gcash_wallets (store_id, fee_rules, created_at, updated_at)
     VALUES (?, ?, datetime('now'), datetime('now'))
-    ON CONFLICT(user_id) DO UPDATE SET
+    ON CONFLICT(store_id) DO UPDATE SET
       fee_rules = excluded.fee_rules,
       updated_at = datetime('now')
-  `).bind(userId, JSON.stringify(parsed.rules)).run();
+  `).bind(c.get("user").store_id, JSON.stringify(parsed.rules)).run();
   return c.json({ feeRules: parsed.rules });
 });
 
@@ -824,71 +1006,252 @@ app.post("/api/wallet/balance", requireAuth, async c => {
   if (!Number.isSafeInteger(balanceCents) || balanceCents < 0 || balanceCents > MAX_WALLET_BALANCE_CENTS) {
     return c.json({ error: "Enter the balance shown in your GCash app." }, 400);
   }
-  const userId = c.get("user").id;
+  const storeId = c.get("user").store_id;
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (user_id, balance_cents, balance_synced_at, created_at, updated_at)
+    INSERT INTO gcash_wallets (store_id, balance_cents, balance_synced_at, created_at, updated_at)
     VALUES (?, ?, datetime('now'), datetime('now'), datetime('now'))
-    ON CONFLICT(user_id) DO UPDATE SET
+    ON CONFLICT(store_id) DO UPDATE SET
       balance_cents = excluded.balance_cents,
       balance_synced_at = excluded.balance_synced_at,
       updated_at = datetime('now')
-  `).bind(userId, balanceCents).run();
-  const wallet = await loadWallet(c.env.DB, userId);
+  `).bind(storeId, balanceCents).run();
+  const wallet = await loadWallet(c.env.DB, storeId);
   return c.json({ wallet: publicWallet(wallet) });
+});
+
+/* ---------- ledger queries ---------- */
+
+const TRANSACTION_COLUMNS = `
+  t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents,
+  t.status, t.created_at, t.gcash_reference, t.voided_at, t.void_reason, t.user_id,
+  COALESCE(u.name, '') AS recorded_by, COALESCE(v.name, '') AS voided_by_name`;
+
+const TRANSACTION_FROM = `
+  FROM transactions t
+  LEFT JOIN users u ON u.id = t.user_id
+  LEFT JOIN users v ON v.id = t.voided_by`;
+
+// Totals for a set of conditions on the "t" alias. Voided records are
+// counted separately and left out of every money total.
+async function ledgerTotals(db, conditions, params) {
+  const row = await db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN t.amount_cents END), 0) AS cash_in_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN t.amount_cents END), 0) AS cash_out_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.fee_cents END), 0) AS fees_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.cash_cents END), 0) AS cash_net_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN 1 ELSE 0 END), 0) AS in_count,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN 1 ELSE 0 END), 0) AS out_count,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS voided_count,
+      COUNT(*) AS transaction_count
+    FROM transactions t WHERE ${conditions.join(" AND ")}
+  `).bind(...params).first();
+  return row || {};
+}
+
+// Date-range conditions in the store's local time.
+function dateConditions(c, conditions, params) {
+  const from = String(c.req.query("from") || c.req.query("date") || "");
+  const to = String(c.req.query("to") || c.req.query("date") || "");
+  if ((from && !isValidDate(from)) || (to && !isValidDate(to))) return "Dates must use YYYY-MM-DD format.";
+  if (from && to && from > to) return "From date must be on or before To date.";
+  const modifier = localModifier(c.env);
+  if (from) { conditions.push("date(t.created_at, ?) >= ?"); params.push(modifier, from); }
+  if (to) { conditions.push("date(t.created_at, ?) <= ?"); params.push(modifier, to); }
+  return "";
+}
+
+/* ---------- shifts ---------- */
+
+async function describeShift(db, shift) {
+  if (!shift) return null;
+  const totals = await db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN cash_cents > 0 THEN cash_cents END), 0) AS cash_received_cents,
+      COALESCE(SUM(CASE WHEN cash_cents < 0 THEN -cash_cents END), 0) AS cash_paid_cents,
+      COUNT(*) AS transaction_count
+    FROM transactions WHERE shift_id = ? AND voided_at IS NULL
+  `).bind(shift.id).first();
+  const liveExpected = shift.opening_cash_cents + totals.cash_received_cents - totals.cash_paid_cents;
+  const expected = shift.closed_at && shift.expected_cash_cents !== null ? shift.expected_cash_cents : liveExpected;
+  return {
+    id: shift.id,
+    userId: shift.user_id,
+    userName: shift.user_name || "",
+    openedAt: shift.opened_at,
+    closedAt: shift.closed_at,
+    openingCashCents: shift.opening_cash_cents,
+    cashReceivedCents: totals.cash_received_cents,
+    cashPaidCents: totals.cash_paid_cents,
+    transactionCount: totals.transaction_count,
+    expectedCashCents: expected,
+    countedCashCents: shift.counted_cash_cents,
+    differenceCents: shift.counted_cash_cents === null || shift.counted_cash_cents === undefined
+      ? null
+      : shift.counted_cash_cents - expected,
+    note: shift.note || ""
+  };
+}
+
+function openShiftRow(db, userId) {
+  return db.prepare(`
+    SELECT s.*, u.name AS user_name FROM shifts s JOIN users u ON u.id = s.user_id
+    WHERE s.user_id = ? AND s.closed_at IS NULL
+  `).bind(userId).first();
+}
+
+// Snapshot of the expected drawer cash for a shift, used when it closes.
+const EXPECTED_CASH_SQL = `
+  opening_cash_cents + COALESCE((
+    SELECT SUM(cash_cents) FROM transactions WHERE shift_id = shifts.id AND voided_at IS NULL
+  ), 0)`;
+
+app.get("/api/shifts/current", requireAuth, async c => {
+  const shift = await openShiftRow(c.env.DB, c.get("user").id);
+  return c.json({ shift: await describeShift(c.env.DB, shift) });
+});
+
+app.post("/api/shifts/open", requireAuth, async c => {
+  const body = await readBody(c);
+  const openingCents = cents(body.openingCash);
+  if (!Number.isSafeInteger(openingCents) || openingCents < 0 || openingCents > MAX_WALLET_BALANCE_CENTS) {
+    return c.json({ error: "Enter the cash in the drawer at the start of the shift." }, 400);
+  }
+  const user = c.get("user");
+  try {
+    await c.env.DB
+      .prepare("INSERT INTO shifts (store_id, user_id, opening_cash_cents) VALUES (?, ?, ?)")
+      .bind(user.store_id, user.id, openingCents)
+      .run();
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(error.message || "")) {
+      return c.json({ error: "You already have a shift open. Close it before opening another." }, 409);
+    }
+    throw error;
+  }
+  return c.json({ shift: await describeShift(c.env.DB, await openShiftRow(c.env.DB, user.id)) }, 201);
+});
+
+app.post("/api/shifts/close", requireAuth, async c => {
+  const body = await readBody(c);
+  const countedCents = cents(body.countedCash);
+  const note = String(body.note || "").trim().slice(0, 200);
+  if (!Number.isSafeInteger(countedCents) || countedCents < 0 || countedCents > MAX_WALLET_BALANCE_CENTS) {
+    return c.json({ error: "Enter the cash you counted in the drawer." }, 400);
+  }
+  const user = c.get("user");
+  const shift = await openShiftRow(c.env.DB, user.id);
+  if (!shift) return c.json({ error: "There is no open shift to close." }, 409);
+  await c.env.DB.prepare(`
+    UPDATE shifts
+    SET closed_at = datetime('now'), counted_cash_cents = ?, note = ?, expected_cash_cents = ${EXPECTED_CASH_SQL}
+    WHERE id = ? AND closed_at IS NULL
+  `).bind(countedCents, note, shift.id).run();
+  const closed = await c.env.DB.prepare(`
+    SELECT s.*, u.name AS user_name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.id = ?
+  `).bind(shift.id).first();
+  return c.json({ shift: await describeShift(c.env.DB, closed) });
+});
+
+app.get("/api/shifts", requireAuth, async c => {
+  const user = c.get("user");
+  const ownerView = user.role === "owner";
+  const { results } = await c.env.DB.prepare(`
+    SELECT s.*, u.name AS user_name FROM shifts s JOIN users u ON u.id = s.user_id
+    WHERE s.store_id = ? ${ownerView ? "" : "AND s.user_id = ?"}
+    ORDER BY s.id DESC LIMIT 30
+  `).bind(...(ownerView ? [user.store_id] : [user.store_id, user.id])).all();
+  const shifts = [];
+  for (const row of results || []) shifts.push(await describeShift(c.env.DB, row));
+  return c.json({ shifts });
 });
 
 /* ---------- dashboard and ledger ---------- */
 
 app.get("/api/dashboard", requireAuth, async c => {
-  const userId = c.get("user").id;
-  const wallet = await loadWallet(c.env.DB, userId);
-  const totals = await c.env.DB.prepare(`
-    SELECT
-      COALESCE(SUM(CASE WHEN type = 'in' THEN amount_cents ELSE 0 END), 0) AS cash_in_cents,
-      COALESCE(SUM(CASE WHEN type = 'out' THEN amount_cents ELSE 0 END), 0) AS cash_out_cents,
-      COALESCE(SUM(fee_cents), 0) AS fees_cents,
-      COUNT(*) AS transaction_count
-    FROM transactions WHERE user_id = ?
-  `).bind(userId).first();
-  const { results: recentTransactions } = await c.env.DB.prepare(`
-    SELECT reference, type, rail, customer_name, amount_cents, fee_cents, created_at
-    FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 3
-  `).bind(userId).all();
+  const user = c.get("user");
+  const today = localDate(c.env);
+  const [wallet, todayTotals, recent, shiftRow, team] = await Promise.all([
+    loadWallet(c.env.DB, user.store_id),
+    ledgerTotals(c.env.DB, ["t.store_id = ?", "date(t.created_at, ?) = ?"], [user.store_id, localModifier(c.env), today]),
+    c.env.DB.prepare(`
+      SELECT ${TRANSACTION_COLUMNS} ${TRANSACTION_FROM}
+      WHERE t.store_id = ? ORDER BY t.id DESC LIMIT 5
+    `).bind(user.store_id).all(),
+    openShiftRow(c.env.DB, user.id),
+    c.env.DB.prepare("SELECT COUNT(*) AS members FROM users WHERE store_id = ? AND role != 'removed' AND totp_enabled = 1")
+      .bind(user.store_id).first()
+  ]);
   return c.json({
     wallet: publicWallet(wallet),
-    totals,
-    recentTransactions: recentTransactions || []
+    today,
+    todayTotals,
+    recentTransactions: recent.results || [],
+    shift: await describeShift(c.env.DB, shiftRow),
+    teamSize: team ? Number(team.members) : 1
   });
 });
 
+const LEDGER_LIMIT = 500;
+
 app.get("/api/transactions", requireAuth, async c => {
+  const storeId = c.get("user").store_id;
+  const conditions = ["t.store_id = ?"];
+  const params = [storeId];
+  const dateError = dateConditions(c, conditions, params);
+  if (dateError) return c.json({ error: dateError }, 400);
+  // Totals cover the whole date range, however many rows are listed.
+  const totals = await ledgerTotals(c.env.DB, conditions, params);
+
   const type = c.req.query("type");
   const query = String(c.req.query("q") || "").toLowerCase();
-  const from = String(c.req.query("from") || c.req.query("date") || "");
-  const to = String(c.req.query("to") || c.req.query("date") || "");
-  const params = [c.get("user").id];
-  const conditions = ["user_id = ?"];
+  const rowConditions = [...conditions];
+  const rowParams = [...params];
   if (type === "in" || type === "out") {
-    conditions.push("type = ?");
-    params.push(type);
+    rowConditions.push("t.type = ?");
+    rowParams.push(type);
   }
   if (query) {
-    conditions.push("(LOWER(reference) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(mobile) LIKE ?)");
-    params.push(`%${query}%`, `%${query}%`, `%${query}%`);
+    rowConditions.push("(LOWER(t.reference) LIKE ? OR LOWER(t.customer_name) LIKE ? OR LOWER(t.mobile) LIKE ? OR LOWER(t.gcash_reference) LIKE ?)");
+    rowParams.push(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`);
   }
-  if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
-    return c.json({ error: "Dates must use YYYY-MM-DD format." }, 400);
-  }
-  if (from && to && from > to) {
-    return c.json({ error: "From date must be on or before To date." }, 400);
-  }
-  if (from) { conditions.push("date(created_at) >= ?"); params.push(from); }
-  if (to) { conditions.push("date(created_at) <= ?"); params.push(to); }
-  const { results } = await c.env.DB.prepare(
-    `SELECT * FROM transactions WHERE ${conditions.join(" AND ")} ORDER BY id DESC LIMIT 250`
-  ).bind(...params).all();
-  return c.json(results || []);
+  const { results } = await c.env.DB.prepare(`
+    SELECT ${TRANSACTION_COLUMNS} ${TRANSACTION_FROM}
+    WHERE ${rowConditions.join(" AND ")} ORDER BY t.id DESC LIMIT ?
+  `).bind(...rowParams, LEDGER_LIMIT + 1).all();
+  const rows = results || [];
+  return c.json({
+    transactions: rows.slice(0, LEDGER_LIMIT),
+    totals,
+    limit: LEDGER_LIMIT,
+    truncated: rows.length > LEDGER_LIMIT
+  });
 });
+
+function normalizeGcashReference(value) {
+  return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40);
+}
+
+const CLIENT_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+const OFFLINE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function transactionByReference(db, storeId, reference) {
+  return db.prepare(`SELECT ${TRANSACTION_COLUMNS} ${TRANSACTION_FROM} WHERE t.store_id = ? AND t.reference = ?`)
+    .bind(storeId, reference)
+    .first();
+}
+
+async function duplicateReceiptResponse(c, storeId, gcashReference) {
+  const duplicate = await c.env.DB.prepare(`
+    SELECT reference FROM transactions
+    WHERE store_id = ? AND gcash_reference = ? AND voided_at IS NULL
+  `).bind(storeId, gcashReference).first();
+  if (!duplicate) return null;
+  return c.json({
+    error: `This GCash receipt is already recorded as ${duplicate.reference}. Void that record first if it was wrong.`,
+    duplicateOf: duplicate.reference
+  }, 409);
+}
 
 app.post("/api/transactions", requireAuth, async c => {
   const body = await readBody(c);
@@ -905,9 +1268,45 @@ app.post("/api/transactions", requireAuth, async c => {
       !Number.isSafeInteger(feeCents) || feeCents < 0) {
     return c.json({ error: "Invalid transaction details." }, 400);
   }
+  if (type === "out" && feeCents > amountCents) {
+    return c.json({ error: "The fee cannot be more than the amount received." }, 400);
+  }
+  const gcashReference = normalizeGcashReference(body.gcashReference);
+  const clientId = typeof body.clientId === "string" && CLIENT_ID_PATTERN.test(body.clientId) ? body.clientId : "";
 
-  const userId = c.get("user").id;
-  const wallet = await loadWallet(c.env.DB, userId);
+  const user = c.get("user");
+  const storeId = user.store_id;
+
+  // An offline-queued record that already reached the server is returned as is,
+  // so retries never record the same transaction twice.
+  if (clientId) {
+    const replay = await c.env.DB
+      .prepare("SELECT reference FROM transactions WHERE store_id = ? AND client_id = ?")
+      .bind(storeId, clientId)
+      .first();
+    if (replay) {
+      const existing = await transactionByReference(c.env.DB, storeId, replay.reference);
+      const wallet = await loadWallet(c.env.DB, storeId);
+      return c.json({ ...existing, balanceCents: wallet?.balance_cents ?? 0, replayed: true }, 200);
+    }
+  }
+  if (gcashReference) {
+    const duplicate = await duplicateReceiptResponse(c, storeId, gcashReference);
+    if (duplicate) return duplicate;
+  }
+
+  // Records queued offline keep the time they were made on the device.
+  let createdAt = new Date();
+  if (clientId && body.recordedAt) {
+    const recorded = new Date(String(body.recordedAt));
+    const age = Date.now() - recorded.getTime();
+    if (Number.isFinite(age) && age >= -5 * 60 * 1000 && age <= OFFLINE_MAX_AGE_MS) {
+      createdAt = recorded.getTime() > Date.now() ? new Date() : recorded;
+    }
+  }
+  const createdAtSql = sqlTimestamp(createdAt);
+
+  const wallet = await loadWallet(c.env.DB, storeId);
   if (!wallet) return c.json({ error: "Save your GCash wallet details first." }, 400);
   if (!wallet.display_name || !wallet.mobile) {
     return c.json({ error: "Complete your GCash wallet setup first." }, 400);
@@ -915,39 +1314,167 @@ app.post("/api/transactions", requireAuth, async c => {
   if (type === "in" && amountCents > wallet.balance_cents) {
     return c.json({ error: "That is more than your recorded GCash balance. Sync your balance first." }, 400);
   }
-
-  const reference = `${type === "in" ? "INP" : "OUT"}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
-  const nextBalance = type === "in" ? wallet.balance_cents - amountCents : wallet.balance_cents + amountCents;
-  if (!Number.isSafeInteger(nextBalance) || nextBalance > MAX_WALLET_BALANCE_CENTS) {
+  if (type === "out" && wallet.balance_cents + amountCents > MAX_WALLET_BALANCE_CENTS) {
     return c.json({ error: "That amount exceeds the supported GCash wallet balance." }, 400);
   }
-  const results = await c.env.DB.batch([
-    c.env.DB.prepare(`
-      UPDATE gcash_wallets
-      SET balance_cents = ?, updated_at = datetime('now')
-      WHERE user_id = ? AND balance_cents = ?
-        AND (? = 'out' OR balance_cents >= ?)
-        AND (? = 'in' OR balance_cents <= ?)
-    `).bind(
-      nextBalance,
-      userId,
-      wallet.balance_cents,
-      type,
-      amountCents,
-      type,
-      MAX_WALLET_BALANCE_CENTS - amountCents
-    ),
-    c.env.DB.prepare(`
-      INSERT INTO transactions (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, status, user_id)
-      SELECT ?, ?, 'GCash', ?, ?, ?, ?, 'recorded', ?
-      WHERE changes() = 1
-    `).bind(reference, type, customerName, mobile, amountCents, feeCents, userId)
-  ]);
-  if (!results[0]?.meta?.changes) {
-    return c.json({ error: "The GCash balance changed or is insufficient. Sync your balance and try again." }, 409);
-  }
 
-  return c.json({ reference, type, amountCents, feeCents, balanceCents: nextBalance }, 201);
+  const reference = `${type === "in" ? "INP" : "OUT"}-${localDate(c.env, createdAt).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
+  const cashCents = type === "in" ? amountCents + feeCents : -(amountCents - feeCents);
+  // The balance moves relative to its current value, so two cashiers recording
+  // at the same moment both succeed instead of one getting a conflict.
+  const walletUpdate = type === "in"
+    ? c.env.DB.prepare(`
+        UPDATE gcash_wallets SET balance_cents = balance_cents - ?1, updated_at = datetime('now')
+        WHERE store_id = ?2 AND balance_cents >= ?1
+      `).bind(amountCents, storeId)
+    : c.env.DB.prepare(`
+        UPDATE gcash_wallets SET balance_cents = balance_cents + ?1, updated_at = datetime('now')
+        WHERE store_id = ?2 AND balance_cents <= ?3
+      `).bind(amountCents, storeId, MAX_WALLET_BALANCE_CENTS - amountCents);
+  let results;
+  try {
+    results = await c.env.DB.batch([
+      walletUpdate,
+      c.env.DB.prepare(`
+        INSERT INTO transactions
+          (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, cash_cents, status,
+           user_id, store_id, gcash_reference, client_id, created_at, shift_id)
+        SELECT ?1, ?2, 'GCash', ?3, ?4, ?5, ?6, ?7, 'recorded', ?8, ?9, ?10, ?11, ?12,
+          (SELECT id FROM shifts
+           WHERE user_id = ?8 AND opened_at <= ?12 AND (closed_at IS NULL OR closed_at >= ?12)
+           ORDER BY id DESC LIMIT 1)
+        WHERE changes() = 1
+      `).bind(
+        reference, type, customerName.trim(), mobile.trim(), amountCents, feeCents, cashCents,
+        user.id, storeId, gcashReference, clientId, createdAtSql
+      )
+    ]);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(error.message || "")) {
+      if (gcashReference) {
+        const duplicate = await duplicateReceiptResponse(c, storeId, gcashReference);
+        if (duplicate) return duplicate;
+      }
+      return c.json({ error: "This transaction was already recorded. Refresh the ledger." }, 409);
+    }
+    throw error;
+  }
+  if (!results[0]?.meta?.changes) {
+    return c.json({ error: "The GCash balance is lower than this cash-in. Sync your balance and try again." }, 409);
+  }
+  const saved = await transactionByReference(c.env.DB, storeId, reference);
+  const after = await loadWallet(c.env.DB, storeId);
+  return c.json({ ...saved, balanceCents: after?.balance_cents ?? 0 }, 201);
+});
+
+app.post("/api/transactions/:reference/void", requireAuth, async c => {
+  const user = c.get("user");
+  const reference = String(c.req.param("reference") || "");
+  const body = await readBody(c);
+  const reason = String(body.reason || "").trim();
+  if (reason.length < 3 || reason.length > 120) {
+    return c.json({ error: "Say why this record is being voided (3 to 120 characters)." }, 400);
+  }
+  const row = await c.env.DB.prepare(`
+    SELECT id, type, amount_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
+  `).bind(user.store_id, reference).first();
+  if (!row) return c.json({ error: "Transaction not found." }, 404);
+  if (row.voided_at) return c.json({ error: "This transaction is already voided." }, 409);
+  if (user.role !== "owner" && row.user_id !== user.id) {
+    return c.json({ error: "Only the store owner or the cashier who recorded it can void this." }, 403);
+  }
+  // Voiding undoes the record's effect on the recorded GCash balance. The
+  // record itself stays in the ledger, marked voided, for the audit trail.
+  const balanceUpdate = row.type === "in"
+    ? c.env.DB.prepare(`
+        UPDATE gcash_wallets SET balance_cents = MIN(balance_cents + ?1, ?3), updated_at = datetime('now')
+        WHERE store_id = ?2 AND changes() = 1
+      `).bind(row.amount_cents, user.store_id, MAX_WALLET_BALANCE_CENTS)
+    : c.env.DB.prepare(`
+        UPDATE gcash_wallets SET balance_cents = MAX(balance_cents - ?1, 0), updated_at = datetime('now')
+        WHERE store_id = ?2 AND changes() = 1
+      `).bind(row.amount_cents, user.store_id);
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      UPDATE transactions SET voided_at = datetime('now'), voided_by = ?, void_reason = ?
+      WHERE id = ? AND voided_at IS NULL
+    `).bind(user.id, reason, row.id),
+    balanceUpdate
+  ]);
+  const saved = await transactionByReference(c.env.DB, user.store_id, reference);
+  const wallet = await loadWallet(c.env.DB, user.store_id);
+  return c.json({ ...saved, balanceCents: wallet?.balance_cents ?? 0 });
+});
+
+/* ---------- team ---------- */
+
+app.get("/api/team", requireAuth, requireOwner, async c => {
+  const storeId = c.get("user").store_id;
+  const [members, invites] = await Promise.all([
+    c.env.DB.prepare(`
+      SELECT id, name, email, role, created_at, totp_enabled FROM users
+      WHERE store_id = ? AND role != 'removed' ORDER BY role = 'owner' DESC, name
+    `).bind(storeId).all(),
+    c.env.DB.prepare(`
+      SELECT id, created_at, expires_at FROM store_invites
+      WHERE store_id = ? AND used_at IS NULL AND expires_at > datetime('now') ORDER BY id DESC
+    `).bind(storeId).all()
+  ]);
+  return c.json({
+    members: (members.results || []).map(member => ({
+      id: member.id,
+      name: member.name,
+      email: member.email,
+      role: member.role,
+      joinedAt: member.created_at,
+      setupComplete: Boolean(member.totp_enabled),
+      isYou: member.id === c.get("user").id
+    })),
+    invites: invites.results || []
+  });
+});
+
+app.post("/api/team/invites", requireAuth, requireOwner, async c => {
+  const user = c.get("user");
+  if (!allowRequest(`team-invite:${user.id}`, 10, 60 * 60 * 1000)) {
+    return c.json({ error: "Too many invites. Try again later." }, 429);
+  }
+  const code = generateInviteCode();
+  await c.env.DB.prepare(`
+    INSERT INTO store_invites (store_id, code_hash, created_by, expires_at)
+    VALUES (?, ?, ?, datetime('now', ?))
+  `).bind(user.store_id, await hashInviteCode(code), user.id, `+${INVITE_TTL_DAYS} days`).run();
+  return c.json({ code, expiresInDays: INVITE_TTL_DAYS }, 201);
+});
+
+app.post("/api/team/invites/:id/revoke", requireAuth, requireOwner, async c => {
+  await c.env.DB.prepare("DELETE FROM store_invites WHERE id = ? AND store_id = ? AND used_at IS NULL")
+    .bind(Number(c.req.param("id")) || 0, c.get("user").store_id)
+    .run();
+  return c.json({ ok: true });
+});
+
+app.post("/api/team/members/:id/remove", requireAuth, requireOwner, async c => {
+  const owner = c.get("user");
+  const memberId = Number(c.req.param("id")) || 0;
+  if (memberId === owner.id) return c.json({ error: "The store owner cannot be removed." }, 400);
+  const member = await c.env.DB
+    .prepare("SELECT id FROM users WHERE id = ? AND store_id = ? AND role = 'cashier'")
+    .bind(memberId, owner.store_id)
+    .first();
+  if (!member) return c.json({ error: "That cashier is not part of this store." }, 404);
+  // The account stays (its name remains on the records it made) but it can no
+  // longer sign in, its sessions end, and an open shift is closed uncounted.
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET role = 'removed' WHERE id = ?").bind(memberId),
+    c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(memberId),
+    c.env.DB.prepare(`
+      UPDATE shifts SET closed_at = datetime('now'), expected_cash_cents = ${EXPECTED_CASH_SQL},
+        note = 'Closed automatically: cashier removed from the store'
+      WHERE user_id = ? AND closed_at IS NULL
+    `).bind(memberId)
+  ]);
+  return c.json({ ok: true });
 });
 
 /* ---------- CSV export ---------- */
@@ -959,33 +1486,31 @@ function csvCell(value) {
 }
 
 app.get("/api/export", requireAuth, async c => {
-  const conditions = ["user_id = ?"];
-  const params = [c.get("user").id];
-  const from = String(c.req.query("from") || c.req.query("date") || "");
-  const to = String(c.req.query("to") || c.req.query("date") || "");
-  if ((from && !isValidDate(from)) || (to && !isValidDate(to))) {
-    return c.json({ error: "Dates must use YYYY-MM-DD format." }, 400);
-  }
-  if (from && to && from > to) return c.json({ error: "From date must be on or before To date." }, 400);
-  if (from) { conditions.push("date(created_at) >= ?"); params.push(from); }
-  if (to) { conditions.push("date(created_at) <= ?"); params.push(to); }
-  const { results } = await c.env.DB.prepare(
-    `SELECT * FROM transactions WHERE ${conditions.join(" AND ")} ORDER BY id DESC`
-  ).bind(...params).all();
-  const wallet = await loadWallet(c.env.DB, c.get("user").id);
+  const storeId = c.get("user").store_id;
+  const conditions = ["t.store_id = ?"];
+  const params = [storeId];
+  const dateError = dateConditions(c, conditions, params);
+  if (dateError) return c.json({ error: dateError }, 400);
+  const { results } = await c.env.DB.prepare(`
+    SELECT ${TRANSACTION_COLUMNS}, datetime(t.created_at, ?) AS local_time, datetime(t.voided_at, ?) AS local_voided
+    ${TRANSACTION_FROM}
+    WHERE ${conditions.join(" AND ")} ORDER BY t.id DESC
+  `).bind(localModifier(c.env), localModifier(c.env), ...params).all();
+  const wallet = await loadWallet(c.env.DB, storeId);
   const feeRules = feeRulesFromRow(wallet);
   const csv = [
-    "Reference,Type,Rail,Customer,Mobile,Amount PHP,Fee PHP,Tier,Tier Fee PHP,Fee Matches Tier,Status,Created",
+    "Reference,Type,Rail,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,GCash Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason",
     ...(results || []).map(row => {
       const amount = row.amount_cents / 100;
       const chargedFee = row.fee_cents / 100;
       const tierFee = computeFeeForRules(feeRules, amount);
       return [
         row.reference, row.type, row.rail, row.customer_name, row.mobile,
-        amount.toFixed(2), chargedFee.toFixed(2),
+        amount.toFixed(2), chargedFee.toFixed(2), (row.cash_cents / 100).toFixed(2), row.gcash_reference,
         feeTierRangeLabel(matchingFeeTier(feeRules, amount)),
         tierFee.toFixed(2), Math.abs(tierFee - chargedFee) < 0.005 ? "Yes" : "No",
-        row.status, row.created_at
+        row.voided_at ? "voided" : row.status, row.recorded_by, row.local_time,
+        row.local_voided || "", row.voided_by_name, row.void_reason
       ].map(csvCell).join(",");
     })
   ].join("\n");

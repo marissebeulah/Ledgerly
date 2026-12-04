@@ -157,6 +157,42 @@ await expect("anonymous recovery-code count is rejected", "/api/me/recovery-code
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
 
+await expect("cash-in calculator, offline queue, shifts and team are in the bundle", "/app.js", {}, response =>
+  response.status === 200 &&
+  response.body.includes("computeCashInPlan") &&
+  response.body.includes("syncQueue") &&
+  response.body.includes("/api/shifts/close") &&
+  response.body.includes("/api/team/invites") &&
+  response.body.includes("/void")
+    ? true
+    : "a 2.12 feature is missing from the bundle"
+);
+
+await expect("service worker marks offline API answers", "/service-worker.js", {}, response =>
+  response.body.includes("X-Ledgerly-Offline") ? true : "offline header missing"
+);
+
+for (const [name, path, method] of [
+  ["anonymous shift read is rejected", "/api/shifts/current", "GET"],
+  ["anonymous shift open is rejected", "/api/shifts/open", "POST"],
+  ["anonymous team read is rejected", "/api/team", "GET"],
+  ["anonymous invite is rejected", "/api/team/invites", "POST"],
+  ["anonymous void is rejected", "/api/transactions/INP-00000000-000000000/void", "POST"],
+  ["anonymous ledger read is rejected", "/api/transactions?from=2026-01-01&to=2026-01-01", "GET"]
+]) {
+  await expect(name, path, method === "POST"
+    ? { method, headers: { "content-type": "application/json" }, body: "{}" }
+    : {}, response => response.status === 401 ? true : `expected 401, got ${response.status}`);
+}
+
+await expect("anonymous authenticator confirm is rejected", "/api/me/two-factor/confirm", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ code: "000000" })
+}, response =>
+  response.status === 401 ? true : `expected 401, got ${response.status}`
+);
+
 await expect("anonymous dashboard is rejected", "/api/dashboard", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
