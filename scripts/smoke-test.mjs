@@ -92,6 +92,12 @@ for (const path of ["/", "/app.js", "/vendor/tesseract/tesseract.min.js"]) {
   });
 }
 
+await expect("iPhone and in-app browser install guide is in the bundle", "/app.js", {}, response =>
+  response.body.includes("openInstallGuide") && response.body.includes("Open as Web App") && response.body.includes("installCardSlot")
+    ? true
+    : "install guide is missing"
+);
+
 await expect("wallet fee is in the bundle", "/app.js", {}, response =>
   response.body.includes("reviewWalletFeeInput") && response.body.includes("walletFee: values.walletFee")
     ? true

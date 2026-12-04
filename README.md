@@ -53,7 +53,7 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - There is no script that seeds the deployed database: the demo account has a publicly known password. Should it ever get there, `PRODUCTION=1` in `wrangler.jsonc` still blocks it from signing in.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.14.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.14.1`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
@@ -90,8 +90,12 @@ Rolling back restores **code only**. Applied migrations stay applied, and rows w
 
 Ledgerly includes PWA installation support:
 
-- Android/Chrome: open the app, then use the install icon or browser **Add to Home screen** menu.
-- iPhone/Safari: tap Share, then **Add to Home Screen**.
+- Android/Chrome: open the app, then tap **Install** (on the sign-in screen, or the install icon at the top) or use the browser's **Add to Home screen** menu.
+- iPhone and iPad: iOS never offers an install prompt, so Ledgerly shows the steps itself: an **Install Ledgerly** card on the sign-in screen, a strip on the dashboard (which can be hidden), and the install icon at the top. In Safari: Share → **Add to Home Screen** → keep **Open as Web App** on → **Add**, then open Ledgerly from the new icon. Since iOS 16.4, Chrome, Edge and Firefox on iPhone can do the same from their Share menu; on older iOS only Safari can, and the guide says so.
+- Links opened inside Messenger, Facebook, Instagram, TikTok and other apps load in that app's built-in browser, which cannot install anything. Ledgerly detects this and asks to open the page in Safari (iPhone) or Chrome (Android, with an **Open in Chrome** button), with a **Copy Ledgerly's link** fallback.
+- An iPhone icon that opens Safari was added as a bookmark (for example with **Open as Web App** switched off). Remove it and add it again with the steps above.
+- The installed iPhone app keeps its own sign-in and offline storage, separate from Safari: sign in once more there, and let records waiting to sync in Safari finish first.
+- iPhones cannot share a screenshot into a web app (Web Share Target is Android only), so on iPhone use **Scan screenshot** and pick the screenshot from Photos.
 - Installed mode opens in portrait fullscreen and uses offline shell caching.
 - Fonts, icons, QR libraries, and app assets are self-hosted from `public/`; the app makes no third-party CDN requests and can load its shell while offline.
 - API operations require network connectivity.

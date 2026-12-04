@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.14.0";
+const APP_VERSION = "2.14.1";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -347,6 +347,8 @@ function dashboardView() {
           : `<button class="button" type="button" id="shiftHistoryButton">${icon("receipt_long")} My shifts</button>`}
       </section>
 
+      <div id="installCardSlot" data-where="dashboard">${installCardHtml("dashboard")}</div>
+
       <section class="security-strip" id="securityStrip" hidden>
         <div class="security-strip-icon" id="securityStripIcon">${icon("verified_user")}</div>
         <div class="security-strip-copy"><strong>Sign-in protection</strong><span id="securityStripText">Checking your security settings…</span></div>
@@ -600,6 +602,7 @@ function bindView(view) {
       eyeToggle.innerHTML = `${icon(state.hideBalances ? "visibility_off" : "visibility")}`;
     });
     document.getElementById("securityStripButton")?.addEventListener("click", openAccountCenter);
+    wireInstallCard();
     document.getElementById("showWalletQrButton")?.addEventListener("click", openWalletQr);
     document.getElementById("syncBalanceButton")?.addEventListener("click", openBalanceSync);
     document.getElementById("editWalletButton")?.addEventListener("click", openWalletManager);
@@ -3090,6 +3093,7 @@ function loginView() {
       <button class="button primary" type="submit" id="loginButton">${icon("login")} Sign in</button>
       <button class="text-button auth-switch" type="button" id="createAccountButton">Create a new account</button>
     </form>
+    <div id="installCardSlot" data-where="login">${installCardHtml("login")}</div>
   </div>`;
 }
 
@@ -3125,6 +3129,7 @@ function showLogin() {
     }
   };
   document.getElementById("createAccountButton").addEventListener("click", showRegistration);
+  wireInstallCard();
 }
 
 function openAuthenticatedApp(user) {
@@ -3828,33 +3833,199 @@ document.addEventListener("keydown", event => {
   }
 });
 
-let deferredInstallPrompt = null;
-const installButton = document.getElementById("installButton");
-const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
-if (installButton && isIos && !isStandalone) installButton.hidden = false;
+/* ---------- installing on the home screen ---------- */
+
+// Android's Chrome offers an install prompt (beforeinstallprompt). iPhones and
+// iPads never do: Ledgerly is added from Safari's Share menu (since iOS 16.4
+// also from Chrome, Edge or Firefox), so the app shows the steps instead.
+// In-app browsers (Messenger, Facebook, Instagram, TikTok…) can do neither:
+// they are told to open the page in Safari or Chrome first. A Home Screen icon
+// added as a plain bookmark opens Safari; it must be added again as a web app.
+// `var` because the sign-in screen can be drawn before this line has run.
+var deferredInstallPrompt = null;
+const INSTALL_DISMISSED_KEY = "ledgerly-install-dismissed";
+const IOS_SHARE_ICON = `<svg class="icon inline-icon" viewBox="0 -960 960 960" aria-label="Share"><path d="M240-40q-33 0-56.5-23.5T160-120v-440q0-33 23.5-56.5T240-640h120v80H240v440h480v-440H600v-80h120q33 0 56.5 23.5T800-560v440q0 33-23.5 56.5T720-40H240Zm200-280v-447l-64 64-56-57 160-160 160 160-56 57-64-64v447h-80Z"/></svg>`;
+
+function installContext() {
+  const ua = navigator.userAgent || "";
+  // iPadOS asks for desktop sites and reports itself as a Mac with a touch screen.
+  const ios = /iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const android = /android/i.test(ua);
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const appMatch = ua.match(/Messenger|Instagram|TikTok|musical_ly|Line\/|Snapchat|Viber/i);
+  const facebook = /FBAN|FBAV|FB_IAB|FBIOS/.test(ua);
+  const inApp = Boolean(appMatch) || facebook || /GSA\//.test(ua)
+    // An iPhone web view inside some other app has no "Safari/" in its name.
+    || (ios && !/Safari\//.test(ua))
+    || (android && /; wv\)/.test(ua));
+  const appName = appMatch
+    ? { musical_ly: "TikTok", "line/": "LINE" }[appMatch[0].toLowerCase()] || appMatch[0]
+    : facebook ? "Facebook" : /GSA\//.test(ua) ? "the Google app" : "this app";
+  const browser = /CriOS/.test(ua) ? "Chrome" : /FxiOS/.test(ua) ? "Firefox" : /EdgiOS/.test(ua) ? "Edge" : /OPiOS|OPT\//.test(ua) ? "Opera" : "Safari";
+  const version = ua.match(/OS (\d+)[_.](\d+)/);
+  // 0 when unknown (iPadOS's desktop-style name): treat as current.
+  const iosVersion = version ? Number(version[1]) + Number(version[2]) / 100 : 0;
+  return { ios, android, standalone, inApp, appName, browser, iosVersion };
+}
+
+// Whether to offer installing at all on this phone and browser.
+function installOffered(ctx = installContext()) {
+  return !ctx.standalone && (ctx.ios || ctx.inApp || Boolean(deferredInstallPrompt));
+}
+
+function installGuideHtml(ctx = installContext()) {
+  const steps = items => `<ol class="install-steps">${items.map(item => `<li>${item}</li>`).join("")}</ol>`;
+  const copyLink = `<button class="button" type="button" id="installCopyLink">${icon("link")} Copy Ledgerly's link</button>`;
+  const afterIos = `
+    <div class="install-note"><strong>Already have a Ledgerly icon that opens Safari?</strong> It was saved as a bookmark. Press and hold it, remove it, then add it again with the steps above.</div>
+    <div class="install-note"><strong>Sign in once more in the new app.</strong> The Home Screen app keeps its own sign-in, separate from ${ctx.browser}. Let any records waiting to sync finish here first.</div>`;
+  if (ctx.inApp) {
+    const target = ctx.ios ? "Safari" : "Chrome";
+    return `
+      <p class="auth-help">You opened Ledgerly inside ${escapeHtml(ctx.appName)}. Its built-in browser can't add apps to your Home Screen, so open Ledgerly in ${target} first.</p>
+      ${ctx.android ? `<button class="button primary" type="button" id="installOpenChrome">${icon("link")} Open in Chrome</button>` : ""}
+      ${steps(ctx.ios
+        ? ["Tap <strong>•••</strong> (or the compass or share button) in a corner of this screen.", "Choose <strong>Open in Safari</strong> or <strong>Open in external browser</strong>.", "In Safari, tap the install button again for the next steps."]
+        : ["Tap <strong>⋮</strong> in a corner of this screen.", "Choose <strong>Open in Chrome</strong> or <strong>Open in browser</strong>.", "In Chrome, tap <strong>Install</strong> when Ledgerly offers it."])}
+      <p class="auth-help">No such option? Copy the link and paste it into ${target}'s address bar.</p>
+      ${copyLink}`;
+  }
+  if (ctx.ios) {
+    if (ctx.browser !== "Safari" && ctx.iosVersion && ctx.iosVersion < 16.04) {
+      return `
+        <p class="auth-help">On this iOS version only Safari can add Ledgerly to your Home Screen. Open Ledgerly in Safari, then tap the install button there.</p>
+        ${copyLink}`;
+    }
+    const share = ctx.browser === "Safari"
+      ? `Tap the Share button ${IOS_SHARE_ICON} — at the bottom of the screen on iPhone, at the top on iPad. Don't see it? Tap <strong>•••</strong> first, then <strong>Share</strong>.`
+      : ctx.browser === "Firefox"
+        ? `Tap the menu <strong>☰</strong>, then <strong>Share</strong> ${IOS_SHARE_ICON}.`
+        : `Tap the Share button ${IOS_SHARE_ICON} in the address bar (or in the <strong>•••</strong> menu).`;
+    return `
+      ${steps([
+        share,
+        "Scroll down the list and tap <strong>Add to Home Screen</strong>.",
+        "Keep <strong>Open as Web App</strong> switched on, then tap <strong>Add</strong>.",
+        `Close ${ctx.browser} and open <strong>Ledgerly</strong> from its new Home Screen icon. It opens full screen, without the browser.`
+      ])}
+      ${afterIos}`;
+  }
+  if (deferredInstallPrompt) {
+    return `
+      <p class="auth-help">Install Ledgerly to open it from your Home Screen, full screen and without the browser.</p>
+      <button class="button primary" type="button" id="installPromptButton">${icon("install_mobile")} Install Ledgerly</button>`;
+  }
+  return `
+    ${steps([
+      "Open your browser's menu (<strong>⋮</strong> or <strong>☰</strong>).",
+      "Tap <strong>Install app</strong> or <strong>Add to Home screen</strong> (in Samsung Internet: <strong>Add page to</strong> → <strong>Home screen</strong>).",
+      "Open Ledgerly from its new Home Screen icon."
+    ])}
+    <p class="auth-help">No such option? Open Ledgerly in Chrome.</p>`;
+}
+
+function wireInstallGuide(root) {
+  root.querySelector("#installCopyLink")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(location.origin);
+      showToast("Link copied. Paste it into your browser's address bar.");
+    } catch {
+      showToast(`Ledgerly's link: ${location.origin}`);
+    }
+  });
+  root.querySelector("#installOpenChrome")?.addEventListener("click", () => {
+    followLink(`intent://${location.host}/#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(location.origin)};end`);
+  });
+  root.querySelector("#installPromptButton")?.addEventListener("click", promptInstall);
+}
+
+function openInstallGuide() {
+  const ctx = installContext();
+  const title = ctx.inApp ? "Open in your browser first" : ctx.ios ? `Add Ledgerly to your ${/ipad/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent) ? "iPad" : "iPhone"}` : "Install Ledgerly";
+  openModal(`
+    <div class="sheet-header"><div><h3>${title}</h3><span class="eyebrow">Home Screen app</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="install-guide">${installGuideHtml(ctx)}</div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  wireInstallGuide(bottomSheet);
+}
+
+async function promptInstall() {
+  if (!deferredInstallPrompt) {
+    openInstallGuide();
+    return;
+  }
+  const prompt = deferredInstallPrompt;
+  deferredInstallPrompt = null;
+  prompt.prompt();
+  await prompt.userChoice.catch(() => null);
+  refreshInstallUi();
+}
+
+// A short card on the sign-in screen and a dismissible strip on the dashboard.
+function installCardHtml(where) {
+  const ctx = installContext();
+  if (!installOffered(ctx)) return "";
+  if (where === "dashboard" && localStorage.getItem(INSTALL_DISMISSED_KEY)) return "";
+  const text = ctx.inApp
+    ? `Open Ledgerly in ${ctx.ios ? "Safari" : "Chrome"} to install it on your Home Screen.`
+    : ctx.ios
+      ? "Add Ledgerly to your Home Screen so it opens like an app, without Safari."
+      : "Install Ledgerly so it opens like an app from your Home Screen.";
+  return `<section class="install-card" id="installCard" data-where="${where}">
+    <div class="security-strip-icon">${icon("install_mobile")}</div>
+    <div class="security-strip-copy"><strong>${ctx.inApp ? "Open in your browser" : "Install Ledgerly"}</strong><span>${text}</span></div>
+    <button class="text-button" type="button" id="installCardButton">${ctx.inApp ? "How" : ctx.ios ? "Show me" : "Install"} ›</button>
+    ${where === "dashboard" ? `<button class="install-card-close" type="button" id="installCardDismiss" aria-label="Hide this">${icon("close")}</button>` : ""}
+  </section>`;
+}
+
+function wireInstallCard() {
+  document.getElementById("installCardButton")?.addEventListener("click", () => {
+    const ctx = installContext();
+    if (deferredInstallPrompt && !ctx.ios && !ctx.inApp) promptInstall();
+    else openInstallGuide();
+  });
+  document.getElementById("installCardDismiss")?.addEventListener("click", () => {
+    localStorage.setItem(INSTALL_DISMISSED_KEY, "1");
+    document.getElementById("installCard")?.remove();
+  });
+}
+
+function refreshInstallUi() {
+  const ctx = installContext();
+  const offered = installOffered(ctx);
+  const button = document.getElementById("installButton");
+  if (button) button.hidden = !offered;
+  const card = document.getElementById("installCard");
+  if (card && !offered) card.remove();
+  // The prompt can arrive after the sign-in screen is drawn.
+  const slot = document.getElementById("installCardSlot");
+  if (slot && !card && offered) {
+    slot.innerHTML = installCardHtml(slot.dataset.where);
+    wireInstallCard();
+  }
+}
+
+document.getElementById("installButton")?.addEventListener("click", () => {
+  const ctx = installContext();
+  if (deferredInstallPrompt && !ctx.ios && !ctx.inApp) promptInstall();
+  else openInstallGuide();
+});
 
 window.addEventListener("beforeinstallprompt", event => {
   event.preventDefault();
   deferredInstallPrompt = event;
-  if (installButton) installButton.hidden = false;
-});
-
-installButton?.addEventListener("click", async () => {
-  if (!deferredInstallPrompt) {
-    showToast("Open browser menu and choose Add to Home Screen");
-    return;
-  }
-  deferredInstallPrompt.prompt();
-  await deferredInstallPrompt.userChoice;
-  deferredInstallPrompt = null;
-  installButton.hidden = true;
+  refreshInstallUi();
 });
 
 window.addEventListener("appinstalled", () => {
-  if (installButton) installButton.hidden = true;
-  showToast("Ledgerly installed");
+  deferredInstallPrompt = null;
+  refreshInstallUi();
+  showToast("Ledgerly installed. Open it from your Home Screen.");
 });
+
+refreshInstallUi();
 
 window.addEventListener("offline", () => {
   state.offline = true;

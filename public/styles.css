@@ -728,6 +728,19 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
   background: var(--teal-soft);
 }
 .install-button[hidden] { display: none; }
+#installCardSlot { display: contents; }
+.install-card { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; border: 1px solid #99f6e4; background: #f0fdfa; }
+.login-page .install-card { margin-top: 14px; }
+.install-card .security-strip-icon { background: rgba(13,148,136,.14); color: #0f766e; }
+.install-card .text-button { margin-left: auto; white-space: nowrap; }
+.install-card-close { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; margin-right: -6px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.install-card-close .icon { width: 16px; height: 16px; }
+.install-guide { display: flex; flex-direction: column; gap: 12px; }
+.install-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 1.5; }
+.install-steps li::marker { font-weight: 700; color: var(--teal); }
+.inline-icon { display: inline-block; width: 18px; height: 18px; vertical-align: -4px; fill: currentColor; color: #2563eb; }
+.install-note { padding: 10px 12px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.5; }
+.install-note strong { color: var(--ink); }
 
 @media (display-mode: standalone) {
   body { background: var(--surface); }
