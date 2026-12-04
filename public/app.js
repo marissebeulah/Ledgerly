@@ -256,6 +256,7 @@ function ledgerView() {
           <option value="highest">Highest amount</option>
           <option value="lowest">Lowest amount</option>
         </select>
+        <button class="button" type="button" id="printReportButton" disabled>${icon("print")} Print Report</button>
         <button class="button" type="button" id="exportButton">${icon("download")} Export</button>
       </div>
       <div class="ledger-totals card">
@@ -1625,11 +1626,14 @@ function bindLedger() {
     window.location.href = `/api/export?${params}`;
   });
   document.getElementById("reportDateButton")?.addEventListener("click", openDateSelector);
+  document.getElementById("printReportButton")?.addEventListener("click", printLedgerReport);
 }
 
 async function refreshLedger() {
   const list = document.getElementById("transactionList");
   if (!list) return;
+  const printButton = document.getElementById("printReportButton");
+  if (printButton) printButton.disabled = true;
   list.innerHTML = '<div class="demo-login">Loading transactions…</div>';
   try {
     const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo });
@@ -1664,6 +1668,7 @@ async function refreshLedger() {
     })).join("") : '<div class="demo-login">No transactions found for this date range.</div>';
     bindLedgerActions();
     filterLedger();
+    if (printButton) printButton.disabled = false;
   } catch (error) {
     list.innerHTML = `<div class="demo-login">${escapeHtml(error.message)}</div>`;
   }
@@ -1732,6 +1737,77 @@ function openReceiptPreview(reference) {
     printWindow.focus();
     printWindow.print();
   });
+}
+
+function printLedgerReport() {
+  const cards = Array.from(document.querySelectorAll("#transactionList .transaction-card"));
+  const printWindow = window.open("", "_blank", "width=1000,height=750");
+  if (!printWindow) {
+    showToast("Allow pop-ups to print the report");
+    return;
+  }
+
+  const rows = cards.map(card => {
+    const text = selector => card.querySelector(selector)?.textContent.trim() || "";
+    const timeAndFee = text(".transaction-meta span");
+    const feeSeparator = timeAndFee.lastIndexOf(" • Fee ");
+    const time = feeSeparator === -1 ? timeAndFee : timeAndFee.slice(0, feeSeparator);
+    const fee = feeSeparator === -1 ? "" : timeAndFee.slice(feeSeparator + " • Fee ".length);
+    return `<tr>
+      <td>${escapeHtml(time)}</td>
+      <td>${escapeHtml(text(".transaction-info strong"))}</td>
+      <td>${escapeHtml(text(".transaction-info p"))}</td>
+      <td>${escapeHtml(text(".transaction-ref code"))}</td>
+      <td class="amount">${escapeHtml(text(".transaction-meta strong"))}</td>
+      <td class="amount">${escapeHtml(fee)}</td>
+      <td>${escapeHtml(text(".success-badge"))}</td>
+    </tr>`;
+  }).join("");
+
+  const range = formatReportRange(state.ledgerFrom, state.ledgerTo);
+  printWindow.document.write(`<!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Ledgerly Report - ${escapeHtml(range)}</title>
+        <style>
+          @page { size: landscape; margin: 12mm; }
+          body { color: #172033; font: 12px Arial, sans-serif; margin: 0; }
+          h1 { font-size: 22px; margin: 0 0 4px; }
+          .range { color: #596579; margin-bottom: 20px; }
+          .totals { display: flex; gap: 12px; margin-bottom: 16px; }
+          .total { border: 1px solid #d6dce5; border-radius: 6px; flex: 1; padding: 10px 12px; }
+          .total span { color: #596579; display: block; font-size: 10px; margin-bottom: 4px; }
+          .total strong { font-size: 15px; }
+          table { border-collapse: collapse; width: 100%; }
+          th, td { border-bottom: 1px solid #d6dce5; padding: 8px 6px; text-align: left; vertical-align: top; }
+          th { background: #f1f4f8; font-size: 10px; }
+          td { overflow-wrap: anywhere; }
+          .amount { text-align: right; white-space: nowrap; }
+          @media print {
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; }
+          }
+        </style>
+      </head>
+      <body>
+        <h1>Ledgerly Report</h1>
+        <div class="range">${escapeHtml(range)} · ${cards.length} transactions</div>
+        <section class="totals">
+          <div class="total"><span>Cash-In</span><strong>${escapeHtml(document.getElementById("reportCashIn")?.textContent || "")}</strong></div>
+          <div class="total"><span>Cash-Out</span><strong>${escapeHtml(document.getElementById("reportCashOut")?.textContent || "")}</strong></div>
+          <div class="total"><span>Fees</span><strong>${escapeHtml(document.getElementById("reportFees")?.textContent || "")}</strong></div>
+        </section>
+        <table>
+          <thead><tr><th>Date / time</th><th>Transaction</th><th>Details</th><th>Reference</th><th class="amount">Amount</th><th class="amount">Fee</th><th>Status</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="7">No transactions found for this date range.</td></tr>`}</tbody>
+        </table>
+      </body>
+    </html>`);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
 }
 
 function filterLedger() {
