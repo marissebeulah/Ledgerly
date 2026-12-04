@@ -177,6 +177,14 @@ await expect("GCash, Maya, GoTyme and MariBank wallets are in the bundle", "/app
     : "a wallet or the wallet manager is missing from the bundle"
 );
 
+await expect("every wallet opens its app through its own deep link", "/app.js", {}, response =>
+  response.status === 200 &&
+  ["com.mynt.gcash/app", "paymaya", "walletdashboard", "gotyme.onelink.me/YCuh", "seabankph", "app/main"].every(part => response.body.includes(part)) &&
+  !response.body.includes("intent://open#Intent")
+    ? true
+    : "a wallet app link is missing from the bundle"
+);
+
 await expect("service worker marks offline API answers", "/service-worker.js", {}, response =>
   response.body.includes("X-Ledgerly-Offline") ? true : "offline header missing"
 );

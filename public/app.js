@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.13.0";
+const APP_VERSION = "2.13.1";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -1581,32 +1581,59 @@ async function clearSharedBalance() {
   }
 }
 
-const GCASH_PACKAGE = "com.globe.gcash.android";
-// GCash's own "Open GCash in the app" link, the one its website's smart banner
-// uses. It is the fallback when a browser refuses the intent below.
-const GCASH_APP_LINK =
-  "https://gcash.onelink.me/GWEy?pid=smart_banner_v2&deep_link_value=home&af_dp=gcash%3A%2F%2Fcom.mynt.gcash%2Fapp";
+// How each "Open" button reaches the wallet app's home screen. Every link here
+// is one the app itself accepts from a browser, read from its Android manifest
+// or its published app-link records (assetlinks.json / apple-app-site-association).
+// A plain MAIN/LAUNCHER intent does not work: Chrome only hands a page's intent
+// to an activity marked BROWSABLE, and launcher activities usually are not.
+//   android: the deep link Chrome hands to the app's package (scheme + target).
+//   web:     the app's own https link (OneLink or verified app link). It is the
+//            "did not open?" fallback, and what an iPhone opens.
+//   ios:     a custom scheme, used on iPhone instead of web when one is known.
+const WALLET_LAUNCH = {
+  // GCash's own "Open GCash in the app" link, the one its website's smart banner uses.
+  gcash: {
+    scheme: "gcash",
+    target: "com.mynt.gcash/app",
+    web: "https://gcash.onelink.me/GWEy?pid=smart_banner_v2&deep_link_value=home&af_dp=gcash%3A%2F%2Fcom.mynt.gcash%2Fapp",
+    ios: "gcash://com.mynt.gcash/app"
+  },
+  // Maya's DeepLinkActivity takes any paymaya:// link; walletdashboard is the
+  // home screen with the balance. www.maya.ph/app/* is its verified app link.
+  maya: { scheme: "paymaya", target: "walletdashboard", web: "https://www.maya.ph/app/walletdashboard" },
+  // GoTyme opens through its AppsFlyer OneLink (gotyme.onelink.me, verified for
+  // ph.com.gotyme). With no deep-link value it starts on the home screen; when
+  // the app is missing it goes to Google Play. The fallback is the same link.
+  gotyme: { scheme: "https", target: "gotyme.onelink.me/YCuh", web: "https://gotyme.onelink.me/YCuh", fallbackToWeb: true },
+  // MariBank's ExternalLinksActivity takes seabankph://app/main for its main
+  // screen; app.seabank.ph/app/main is the verified https form of the same link.
+  maribank: { scheme: "seabankph", target: "app/main", web: "https://app.seabank.ph/app/main" }
+};
 
-function gcashIntent() {
-  // GCash's launcher activity is not exported to browsers (it has no BROWSABLE
-  // category), so a MAIN/LAUNCHER intent is refused and Chrome falls back to
-  // the Play Store. `com.mynt.gcash/app` is the app's browser-safe entry point
-  // and the same deep link GCash's own site hands off to.
-  const fallback = encodeURIComponent(`${location.origin}/?gcash=missing`);
+function walletLaunch(info = walletInfo()) {
+  return WALLET_LAUNCH[info.id] || WALLET_LAUNCH.gcash;
+}
+
+function walletIntent(info) {
+  const launch = walletLaunch(info);
+  // If the app is not installed, Chrome comes back to Ledgerly, which says so.
+  const back = info.id === "gcash" ? `${location.origin}/?gcash=missing` : `${location.origin}/?walletapp=${info.id}`;
+  const fallback = encodeURIComponent(launch.fallbackToWeb ? launch.web : back);
   return [
-    "intent://com.mynt.gcash/app#Intent",
-    "scheme=gcash",
-    `package=${GCASH_PACKAGE}`,
+    `intent://${launch.target}#Intent`,
+    `scheme=${launch.scheme}`,
+    `package=${info.package}`,
     `S.browser_fallback_url=${fallback}`,
     "end"
   ].join(";");
 }
 
-function launchGcashApp() {
+function followLink(href) {
   // Chrome documents intent anchors as the reliable hand-off; changing
-  // location to an intent URL is ignored by some Android browsers.
+  // location to an intent URL is ignored by some Android browsers. A tapped
+  // anchor is also what lets iOS open a universal link in its app.
   const anchor = document.createElement("a");
-  anchor.href = gcashIntent();
+  anchor.href = href;
   anchor.rel = "noopener";
   anchor.hidden = true;
   document.body.appendChild(anchor);
@@ -1617,62 +1644,35 @@ function launchGcashApp() {
 // Hint under the "Open" buttons for when the wallet app does not open.
 function walletAppHint() {
   const info = walletInfo();
-  if (info.id === "gcash") {
-    return `<p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>`;
-  }
-  return `<p class="balance-sync-hint">${info.name} did not open? <a href="https://play.google.com/store/apps/details?id=${info.package}" target="_blank" rel="noopener">Open it from Google Play</a>, or from your home screen.</p>`;
-}
-
-// Maya, GoTyme and MariBank publish no browser-safe link to their home
-// screen, so on Android the intent names the app's package: Chrome opens the
-// app where it can, and otherwise its Google Play page, which has an Open
-// button when the app is installed.
-function walletIntent(info) {
-  const fallback = encodeURIComponent(`https://play.google.com/store/apps/details?id=${info.package}`);
-  return [
-    "intent://open#Intent",
-    `package=${info.package}`,
-    `S.browser_fallback_url=${fallback}`,
-    "end"
-  ].join(";");
+  return `<p class="balance-sync-hint">${info.name} did not open? <a href="${walletLaunch(info).web}" target="_blank" rel="noopener">Use ${info.name}'s app link</a>.</p>`;
 }
 
 function openWalletApp() {
   const info = walletInfo();
-  if (info.id === "gcash") return openGcashApp();
+  const launch = walletLaunch(info);
   if (/android/i.test(navigator.userAgent)) {
     state.syncLeftForGcash = true;
-    const anchor = document.createElement("a");
-    anchor.href = walletIntent(info);
-    anchor.rel = "noopener";
-    anchor.hidden = true;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    return;
-  }
-  showToast(`Open the ${info.name} app on your phone, then come back to Ledgerly.`);
-}
-
-function openGcashApp() {
-  if (/android/i.test(navigator.userAgent)) {
-    state.syncLeftForGcash = true;
-    launchGcashApp();
+    followLink(walletIntent(info));
     return;
   }
   if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
     state.syncLeftForGcash = true;
-    window.location.href = "gcash://com.mynt.gcash/app";
+    if (launch.ios) window.location.href = launch.ios;
+    else followLink(launch.web);
     return;
   }
-  showToast("Open the GCash app on your phone, then take a screenshot of your balance.");
+  showToast(info.id === "gcash"
+    ? "Open the GCash app on your phone, then take a screenshot of your balance."
+    : `Open the ${info.name} app on your phone, then come back to Ledgerly.`);
 }
 
-function handleGcashLaunchResult() {
+function handleWalletLaunchResult() {
   const params = new URLSearchParams(location.search);
-  if (params.get("gcash") !== "missing") return;
+  const id = params.get("gcash") === "missing" ? "gcash" : params.get("walletapp");
+  if (!id) return;
   history.replaceState(null, "", location.pathname);
-  showToast("GCash did not open. Check that it is installed, or open it from your home screen.");
+  const name = WALLETS.find(wallet => wallet.id === id)?.name || "The wallet app";
+  showToast(`${name} did not open. Check that it is installed, or open it from your home screen.`);
 }
 
 function openBalanceSync(options) {
@@ -3785,4 +3785,4 @@ function startSignedIn(user, { offline = false } = {}) {
   showLogin();
 })();
 
-handleGcashLaunchResult();
+handleWalletLaunchResult();

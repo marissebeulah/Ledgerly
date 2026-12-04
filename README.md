@@ -179,7 +179,16 @@ When more than one wallet is on, the dashboard, Cash-In and Cash-Out screens sho
 
 Migration `0008_multi_wallet.sql` moves each store's GCash wallet, unchanged and still on, into the new `wallets` table, and adds Maya, GoTyme and MariBank turned off. It renames the transaction column `gcash_reference` to `receipt_reference`; a receipt reference is now unique per wallet in a store, so the same number on a GCash receipt and a Maya receipt are two different receipts. Requests that name no wallet are GCash, so a phone still running 2.12, and records it queued offline, keep working.
 
-**Open Maya**, **Open GoTyme** and **Open MariBank** hand off on Android through an intent naming the app's package (`com.paymaya`, `ph.com.gotyme`, `ph.seabank.seabank`). None of the three publishes a browser-safe link to its home screen, so where Chrome cannot open the app directly it shows the app's Google Play page, whose **Open** button starts it. On other phones Ledgerly asks you to open the app yourself. The receipt reader also understands the letter-and-digit references Maya prints (`6A1B 2C3D 4E5F`) and the **Transaction ID** / **Transaction reference** labels used by MariBank and GoTyme; as with GCash, always check what it read before recording.
+**Open Maya**, **Open GoTyme** and **Open MariBank** work like **Open GCash**: each hands off to a link the app itself accepts from a browser, so the app opens straight to its home screen. Each link was read from the app's Android manifest or from the app-link records its company publishes (`assetlinks.json` and `apple-app-site-association`):
+
+| Wallet | Android (intent to the app's package) | App link (fallback and iPhone) |
+| --- | --- | --- |
+| GCash | `gcash://com.mynt.gcash/app` (`com.globe.gcash.android`) | `gcash.onelink.me/GWEy` |
+| Maya | `paymaya://walletdashboard` (`com.paymaya`) | `www.maya.ph/app/walletdashboard` |
+| GoTyme | `https://gotyme.onelink.me/YCuh` (`ph.com.gotyme`) | `gotyme.onelink.me/YCuh` |
+| MariBank | `seabankph://app/main` (`ph.seabank.seabank`) | `app.seabank.ph/app/main` |
+
+If an app is not installed, Android returns to Ledgerly with a message (GoTyme's link goes to its Google Play page instead). Under each **Open** button, **Use {wallet}'s app link** is the fallback for a browser that refuses the hand-off. On iPhone, GCash opens through its scheme and the other three through their app links. A wallet company can change these links in a later app update; if an **Open** button stops working, the app link under it still opens the app or its store page. The receipt reader also understands the letter-and-digit references Maya prints (`6A1B 2C3D 4E5F`) and the **Transaction ID** / **Transaction reference** labels used by MariBank and GoTyme; as with GCash, always check what it read before recording.
 
 The rest of this section describes GCash; the other wallets follow the same steps in their own apps.
 
