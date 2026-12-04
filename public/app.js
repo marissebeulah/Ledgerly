@@ -3,7 +3,173 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.12.0";
+const APP_VERSION = "2.13.0";
+
+// The four wallets a store can run. Each one works the same way: its own
+// account, QR, synced balance and service fees. `rail` on a transaction is the
+// wallet's name.
+const WALLETS = [
+  { id: "gcash", name: "GCash", logo: "G", send: "Send Money", pin: "MPIN", package: "com.globe.gcash.android" },
+  { id: "maya", name: "Maya", logo: "M", send: "Send Money", pin: "MPIN", package: "com.paymaya" },
+  { id: "gotyme", name: "GoTyme", logo: "GT", send: "Send Money", pin: "passcode", package: "ph.com.gotyme" },
+  { id: "maribank", name: "MariBank", logo: "MB", send: "Transfer", pin: "passcode", package: "ph.seabank.seabank" }
+];
+const WALLET_KEY = "ledgerly.wallet";
+
+function walletInfo(id = state.walletId) {
+  return WALLETS.find(wallet => wallet.id === id) || WALLETS[0];
+}
+
+function walletInfoForRail(rail) {
+  return WALLETS.find(wallet => wallet.name.toLowerCase() === String(rail || "").toLowerCase()) || WALLETS[0];
+}
+
+// Name of the wallet the cashier is working in, for screen text.
+function W() {
+  return walletInfo().name;
+}
+
+function enabledWallets() {
+  return (state.wallets || []).filter(wallet => wallet.enabled);
+}
+
+function walletLogo(id, extraClass = "") {
+  const info = walletInfo(id);
+  return `<span class="rail-logo wallet-logo-${info.id}${extraClass ? ` ${extraClass}` : ""}">${info.logo}</span>`;
+}
+
+// Picks the wallet to show: the last one used on this phone if it is still
+// on, otherwise the first wallet that is on.
+function resolveWallet() {
+  const enabled = enabledWallets();
+  if (enabled.length && !enabled.some(wallet => wallet.id === state.walletId)) {
+    state.walletId = enabled[0].id;
+  }
+  state.wallet = (state.wallets || []).find(wallet => wallet.id === state.walletId) || null;
+  return state.wallet;
+}
+
+function selectWallet(id) {
+  if (!WALLETS.some(wallet => wallet.id === id)) return;
+  state.walletId = id;
+  state.wallet = (state.wallets || []).find(wallet => wallet.id === id) || null;
+  try { localStorage.setItem(WALLET_KEY, id); } catch { /* Only remembers the choice. */ }
+}
+
+// Dashboards saved by 2.12 (in the offline profile) carry a single GCash wallet.
+function walletsFromDashboard(data) {
+  if (Array.isArray(data?.wallets)) return data.wallets;
+  return data?.wallet ? [{ ...data.wallet, id: "gcash", name: "GCash", enabled: true }] : [];
+}
+
+function savedWalletId() {
+  try { return localStorage.getItem(WALLET_KEY) || "gcash"; } catch { return "gcash"; }
+}
+
+// Chips for switching wallets; hidden while the store runs only one.
+function walletSwitcherMarkup() {
+  const enabled = enabledWallets();
+  if (enabled.length < 2) return "";
+  return `<div class="wallet-switch" role="group" aria-label="Choose wallet">${enabled.map(wallet => {
+    const active = wallet.id === state.walletId;
+    return `<button type="button" class="wallet-chip${active ? " active" : ""}" data-wallet="${wallet.id}" aria-pressed="${active}">
+      ${walletLogo(wallet.id)}<span><strong>${escapeHtml(wallet.name)}</strong><small data-wallet-balance="${wallet.id}">${state.hideBalances ? "₱•••" : peso((wallet.balanceCents || 0) / 100)}</small></span>
+    </button>`;
+  }).join("")}</div>`;
+}
+
+function ledgerWalletFilterMarkup() {
+  if (enabledWallets().length < 2 && state.ledgerWallet === "all") return "";
+  return `<select class="sort-select ledger-wallet-select" id="ledgerWallet" aria-label="Filter by wallet">
+    <option value="all"${state.ledgerWallet === "all" ? " selected" : ""}>All wallets</option>
+    ${WALLETS.map(wallet => `<option value="${wallet.id}"${state.ledgerWallet === wallet.id ? " selected" : ""}>${wallet.name}</option>`).join("")}
+  </select>`;
+}
+
+function ledgerWalletLabel() {
+  return state.ledgerWallet === "all" ? "" : `${walletInfo(state.ledgerWallet).name} • `;
+}
+
+/* ---------- wallet manager (owner) ---------- */
+
+function openWalletManager() {
+  const wallets = state.wallets?.length ? state.wallets : WALLETS.map(info => ({ id: info.id, name: info.name, enabled: info.id === "gcash" }));
+  openModal(`
+    <div class="sheet-header"><div><h3>Wallets</h3><span class="eyebrow">GCash · Maya · GoTyme · MariBank</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">Turn on each wallet your store uses. Every wallet keeps its own number, QR, balance and service fees, and cashiers switch between them on the dashboard. Turning one off hides it but keeps its records.</p>
+    <div class="wallet-manager">${wallets.map(wallet => {
+      const ready = wallet.displayName && wallet.mobile;
+      return `<article class="wallet-manage-row${wallet.enabled ? "" : " off"}">
+        <div class="wallet-manage-head">
+          ${walletLogo(wallet.id)}
+          <div class="wallet-manage-copy">
+            <strong>${escapeHtml(wallet.name)}</strong>
+            <span>${wallet.enabled
+              ? ready ? `${escapeHtml(wallet.displayName)} · ${escapeHtml(wallet.mobile)}` : "On · needs number and QR"
+              : "Off"}</span>
+          </div>
+          <label class="switch" aria-label="${escapeHtml(wallet.name)} on or off">
+            <input type="checkbox" data-wallet-toggle="${wallet.id}"${wallet.enabled ? " checked" : ""}>
+            <span></span>
+          </label>
+        </div>
+        ${wallet.enabled ? `<div class="wallet-manage-meta">
+          <span>Balance ${state.hideBalances ? "₱•••" : peso((wallet.balanceCents || 0) / 100)}</span>
+          <span>${wallet.hasQr ? "QR saved" : "No QR yet"}</span>
+          <span>Fees: ${escapeHtml(window.LedgerlyFees.describeRules(wallet.feeRules || window.LedgerlyFees.DEFAULT_FEE_RULES))}</span>
+        </div>
+        <div class="wallet-manage-actions">
+          <button class="button small" type="button" data-wallet-edit="${wallet.id}">${icon("qr_code_2")} Number & QR</button>
+          <button class="button small" type="button" data-wallet-fees="${wallet.id}">${icon("payments")} Service fees</button>
+        </div>` : ""}
+      </article>`;
+    }).join("")}</div>
+    <p class="login-error" id="walletManagerError" aria-live="polite"></p>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelectorAll("[data-wallet-edit]").forEach(button => button.addEventListener("click", () => {
+    openWalletSettings({ walletId: button.dataset.walletEdit });
+  }));
+  bottomSheet.querySelectorAll("[data-wallet-fees]").forEach(button => button.addEventListener("click", () => {
+    openFeeSettings(button.dataset.walletFees);
+  }));
+  bottomSheet.querySelectorAll("[data-wallet-toggle]").forEach(input => input.addEventListener("change", async () => {
+    const error = bottomSheet.querySelector("#walletManagerError");
+    error.textContent = "";
+    input.disabled = true;
+    try {
+      if (navigator.onLine === false) throw new Error("You are offline. Reconnect to change wallets.");
+      const response = await fetch("/api/wallet/enabled", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wallet: input.dataset.walletToggle, enabled: input.checked })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not change this wallet.");
+      state.wallets = data.wallets || [];
+      if (state.dashboard) state.dashboard.wallets = state.wallets;
+      saveProfile();
+      // A wallet just turned on becomes the one shown, ready to set up.
+      if (input.checked) selectWallet(input.dataset.walletToggle);
+      render(state.view);
+      openWalletManager();
+      const name = walletInfo(input.dataset.walletToggle).name;
+      showToast(input.checked ? `${name} turned on` : `${name} turned off`);
+    } catch (toggleError) {
+      input.checked = !input.checked;
+      input.disabled = false;
+      error.textContent = toggleError.message;
+    }
+  }));
+}
+
+function bindWalletSwitcher(view) {
+  document.querySelectorAll("[data-wallet]").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.wallet === state.walletId) return;
+    selectWallet(button.dataset.wallet);
+    render(view);
+  }));
+}
 
 // Ledgerly stores times in UTC; the store works in Philippine time, which is
 // also what the server uses for report dates and "today".
@@ -56,6 +222,10 @@ const state = {
   pendingSignupEmail: "",
   user: null,
   wallet: null,
+  wallets: [],
+  walletId: "gcash",
+  view: "dashboard",
+  ledgerWallet: "all",
   sheetCleanup: null,
   pendingShare: null,
   syncLeftForGcash: false,
@@ -105,29 +275,37 @@ function closeModal() {
     lastFocusedElement.focus({ preventScroll: true });
   }
   lastFocusedElement = null;
+  // The wallet manager can open a wallet that is still off. If the sheet closes
+  // without turning it on, go back to a wallet that is on, so the screen and
+  // what gets recorded never disagree.
+  if (state.user && state.renderedWalletId) {
+    resolveWallet();
+    if (state.walletId !== state.renderedWalletId) render(state.view);
+  }
 }
 
 function dashboardView() {
   const owner = isOwner();
   return `
     <div class="page view-enter">
+      ${walletSwitcherMarkup()}
       <section class="wallet-hero">
         <div class="hero-card wallet-hero-card">
           <div class="hero-row">
-            <div class="hero-label">GCash Wallet Balance</div>
-            <div class="wallet-badge"><span class="rail-logo">G</span> GCash</div>
+            <div class="hero-label">${W()} Wallet Balance</div>
+            <div class="wallet-badge">${walletLogo()} ${W()}</div>
           </div>
           <div class="hero-amount"><strong id="dashboardWalletBalance">₱0.00</strong><span>PHP</span><button class="eye-button" id="eyeToggle" aria-label="Hide balance">${icon("visibility")}</button></div>
           <div class="hero-foot"><div id="walletIdentity">Set up your wallet</div><div class="synced" id="walletSyncedAt">Balance not synced</div></div>
         </div>
-        <button class="wallet-qr-tile" type="button" id="showWalletQrButton" aria-label="Show my GCash QR">
+        <button class="wallet-qr-tile" type="button" id="showWalletQrButton" aria-label="Show my ${W()} QR">
           <div class="wallet-qr-image" id="dashboardQr">${icon("qr_code_2")}</div>
           <span>Show QR</span>
         </button>
       </section>
 
       <section class="primary-actions">
-        <button class="quick-action primary" data-go="cash-in"><div class="action-icon">${icon("move_to_inbox")}</div><span>Cash-In</span><small>Send in GCash</small></button>
+        <button class="quick-action primary" data-go="cash-in"><div class="action-icon">${icon("move_to_inbox")}</div><span>Cash-In</span><small>Send in ${W()}</small></button>
         <button class="quick-action" data-go="cash-out"><div class="action-icon">${icon("outbox")}</div><span>Cash-Out</span><small>Customer pays you</small></button>
         <button class="quick-action" data-go="ledger"><div class="action-icon">${icon("assessment")}</div><span>Reports</span><small>Audit Ledger</small></button>
       </section>
@@ -137,11 +315,11 @@ function dashboardView() {
       <section class="alert-card" id="walletSetupAlert" hidden>
         <div class="alert-icon">${icon("warning")}</div>
         <div class="alert-copy">
-          <div class="alert-copy-head"><span>Finish wallet setup</span></div>
+          <div class="alert-copy-head"><span>Finish ${W()} setup</span></div>
           ${owner
-            ? `<p>Add the GCash number and QR your customers pay into, then sync your balance.</p>
+            ? `<p>Add the ${W()} number and QR your customers pay into, then sync your balance.</p>
                <div class="alert-actions"><button class="button small" type="button" id="setupWalletButton">${icon("qr_code_2")} Set up wallet</button></div>`
-            : "<p>The store owner still needs to add the store’s GCash number and QR.</p>"}
+            : `<p>The store owner still needs to add the store’s ${W()} number and QR.</p>`}
         </div>
       </section>
 
@@ -163,7 +341,7 @@ function dashboardView() {
       <section class="wallet-actions">
         <button class="button primary" type="button" id="syncBalanceButton">${icon("sync")} Sync balance</button>
         ${owner
-          ? `<button class="button" type="button" id="editWalletButton">${icon("qr_code_2")} Wallet & QR</button>
+          ? `<button class="button" type="button" id="editWalletButton">${icon("account_balance_wallet")} Wallets</button>
              <button class="button" type="button" id="editFeesButton">${icon("payments")} Service fees</button>
              <button class="button" type="button" id="teamButton">${icon("manage_accounts")} Team</button>`
           : `<button class="button" type="button" id="shiftHistoryButton">${icon("receipt_long")} My shifts</button>`}
@@ -197,8 +375,9 @@ function feedItem(row) {
 function cashInView() {
   return `
     <div class="page view-enter">
+      ${walletSwitcherMarkup()}
       <section class="wallet-strip">
-        <div><span>GCash balance</span><strong id="cashInWalletBalance">₱0.00</strong></div>
+        <div><span>${walletLogo()} ${W()} balance</span><strong id="cashInWalletBalance">₱0.00</strong></div>
         <button class="text-button" type="button" data-action="sync-balance">Sync</button>
       </section>
       ${feeStripMarkup()}
@@ -215,21 +394,21 @@ function cashInView() {
               <button type="button" class="fee-choice" data-plan-included="no" aria-pressed="false">No, fee on top</button>
             </div>
           </div>
-          <div class="review-totals" id="cashInPlanResult"><p class="auth-help" style="margin:0">Enter the cash and answer the fee question to see exactly how much to send in GCash.</p></div>
+          <div class="review-totals" id="cashInPlanResult"><p class="auth-help" style="margin:0">Enter the cash and answer the fee question to see exactly how much to send in ${W()}.</p></div>
         </div>
       </section>
 
       <section class="page" style="gap:10px">
-        <div class="step-heading"><div class="step-number">2</div><h3>Send GCash to the customer</h3></div>
+        <div class="step-heading"><div class="step-number">2</div><h3>Send ${W()} to the customer</h3></div>
         <div class="form-card card">
-          <p class="auth-help" style="margin-top:0">Open GCash, choose <strong>Send Money</strong>, and send the amount above. When GCash shows the receipt, download or screenshot it.</p>
+          <p class="auth-help" style="margin-top:0">Open ${W()}, choose <strong>${walletInfo().send}</strong>, and send the amount above. When ${W()} shows the receipt, download or screenshot it.</p>
           <div class="receipt-actions">
-            <button class="button primary" type="button" id="openGcashCashIn">${icon("login")} Open GCash</button>
+            <button class="button primary" type="button" id="openGcashCashIn">${icon("login")} Open ${W()}</button>
             <label class="button" for="cashInReceiptInput">${icon("qr_code_scanner")} Add receipt</label>
           </div>
           <input type="file" id="cashInReceiptInput" accept="image/*" multiple hidden>
-          <p class="auth-help"><strong>Your GCash MPIN stays inside GCash.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
-          <p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
+          <p class="auth-help"><strong>Your ${W()} ${walletInfo().pin} stays inside ${W()}.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
+          ${walletAppHint()}
         </div>
       </section>
 
@@ -237,19 +416,19 @@ function cashInView() {
         <div class="step-heading"><div class="step-number">3</div><h3>Read the receipt</h3></div>
         <div class="form-card card">
           <div class="balance-scan-preview" id="cashInScanPreview" hidden>
-            <img id="cashInScanImage" alt="GCash receipt being read">
+            <img id="cashInScanImage" alt="${W()} receipt being read">
             <div class="balance-scan-copy">
               <strong id="cashInScanTitle">Reading receipt…</strong>
               <span id="cashInScanStatus"></span>
               <div class="balance-scan-bar"><i id="cashInScanBar"></i></div>
             </div>
           </div>
-          <p class="auth-help" id="cashInReceiptHint">Add a screenshot of the GCash Send Money receipt. Ledgerly reads it on this device and never uploads the image.</p>
+          <p class="auth-help" id="cashInReceiptHint">Add a screenshot of the ${W()} ${walletInfo().send} receipt. Ledgerly reads it on this device and never uploads the image.</p>
           <div class="receipt-readout">
             <div class="summary-line"><span>Amount on receipt</span><strong id="cashInParsedAmount">—</strong></div>
             <div class="summary-line"><span>Service fee</span><strong id="cashInParsedFee">—</strong></div>
             <div class="summary-line"><span>Customer</span><strong id="cashInParsedCustomer">—</strong></div>
-            <div class="summary-line"><span>GCash reference</span><strong id="cashInParsedReference">—</strong></div>
+            <div class="summary-line"><span>${W()} reference</span><strong id="cashInParsedReference">—</strong></div>
           </div>
         </div>
       </section>
@@ -264,8 +443,9 @@ function cashInView() {
 function cashOutView() {
   return `
     <div class="page view-enter">
+      ${walletSwitcherMarkup()}
       <section class="wallet-strip">
-        <div><span>GCash balance</span><strong id="cashOutWalletBalance">₱0.00</strong></div>
+        <div><span>${walletLogo()} ${W()} balance</span><strong id="cashOutWalletBalance">₱0.00</strong></div>
         <button class="text-button" type="button" data-action="sync-balance">Sync</button>
       </section>
       ${feeStripMarkup()}
@@ -274,13 +454,13 @@ function cashOutView() {
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">1</div><h3>Customer sends to you</h3></div>
         <div class="qr-card card">
-          <button class="wallet-qr-tile" type="button" id="showCashOutQr" aria-label="Show my GCash QR">
+          <button class="wallet-qr-tile" type="button" id="showCashOutQr" aria-label="Show my ${W()} QR">
             <div class="wallet-qr-image">${icon("qr_code_2")}</div>
             <span>Show QR</span>
           </button>
           <div class="qr-card-copy">
-            <strong id="cashOutNumber">GCash number not saved</strong>
-            <span>Let the customer scan your saved QR or send to this number in their GCash app.</span>
+            <strong id="cashOutNumber">${W()} number not saved</strong>
+            <span>Let the customer scan your saved QR or send to this number in their ${W()} app.</span>
           </div>
         </div>
       </section>
@@ -288,14 +468,14 @@ function cashOutView() {
       <section class="page" style="gap:10px">
         <div class="step-heading"><div class="step-number">2</div><h3>Read the received receipt</h3></div>
         <div class="form-card card">
-          <p class="auth-help" style="margin-top:0">After the GCash credit appears, download or screenshot the received receipt, then add it here.</p>
+          <p class="auth-help" style="margin-top:0">After the ${W()} credit appears, download or screenshot the received receipt, then add it here.</p>
           <div class="receipt-actions">
-            <button class="button primary" type="button" id="openGcashCashOut">${icon("login")} Open GCash</button>
+            <button class="button primary" type="button" id="openGcashCashOut">${icon("login")} Open ${W()}</button>
             <label class="button" for="cashOutReceiptInput">${icon("qr_code_scanner")} Add receipt</label>
           </div>
           <input type="file" id="cashOutReceiptInput" accept="image/*" multiple hidden>
           <div class="balance-scan-preview" id="cashOutScanPreview" hidden>
-            <img id="cashOutScanImage" alt="GCash receipt being read">
+            <img id="cashOutScanImage" alt="${W()} receipt being read">
             <div class="balance-scan-copy">
               <strong id="cashOutScanTitle">Reading receipt…</strong>
               <span id="cashOutScanStatus"></span>
@@ -305,9 +485,9 @@ function cashOutView() {
           <div class="receipt-readout">
             <div class="summary-line"><span>Amount on receipt</span><strong id="cashOutParsedAmount">—</strong></div>
             <div class="summary-line"><span>Customer</span><strong id="cashOutParsedCustomer">—</strong></div>
-            <div class="summary-line"><span>GCash reference</span><strong id="cashOutParsedReference">—</strong></div>
+            <div class="summary-line"><span>${W()} reference</span><strong id="cashOutParsedReference">—</strong></div>
           </div>
-          <p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
+          ${walletAppHint()}
         </div>
       </section>
 
@@ -339,6 +519,7 @@ function ledgerView() {
       </div>
       <div class="report-caption" id="reportCaption" aria-live="polite">Loading report…</div>
       <p class="report-note" id="reportTruncated" hidden></p>
+      ${ledgerWalletFilterMarkup()}
       <div class="ledger-search">${icon("search")}<input id="ledgerSearch" type="search" aria-label="Search customer or reference" placeholder="Search customer, number or reference..."></div>
       <div class="chip-row" id="ledgerFilters" role="group" aria-label="Filter transactions by type">
         ${[["all", "All"], ["in", "Cash-In"], ["out", "Cash-Out"], ["voided", "Voided"]].map(([value, label]) =>
@@ -374,15 +555,19 @@ function transactionCard(row) {
   const reference = escapeHtml(row.reference);
   const meta = [formatStoreTime(row.created_at), state.teamSize > 1 && row.recorded_by ? `by ${row.recorded_by}` : ""]
     .filter(Boolean).join(" · ");
-  const search = `${row.customer_name} ${row.mobile} ${row.rail} ${row.reference} ${row.gcash_reference || ""} ${row.recorded_by || ""}`;
+  const search = `${row.customer_name} ${row.mobile} ${row.rail} ${row.reference} ${row.receipt_reference || ""} ${row.recorded_by || ""}`;
   return `<article class="transaction-card card${voided ? " voided" : ""}" data-type="${row.type}" data-voided="${voided ? 1 : 0}" data-search="${escapeHtml(search)}" data-amount="${amount}">
-    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(isIn ? "arrow_downward" : "arrow_upward")}</div><div><strong>${escapeHtml(row.rail)} ${isIn ? "Cash-In" : "Cash-Out"}</strong><p>${isIn ? "To" : "From"}: ${escapeHtml(row.customer_name)} (${escapeHtml(row.mobile)})</p>${row.gcash_reference ? `<p class="txn-gcash-ref">GCash ref ${escapeHtml(row.gcash_reference)}</p>` : ""}</div></div><div class="transaction-meta"><strong>${isIn ? "+" : "-"}${peso(amount)}</strong><span>${escapeHtml(meta)} • Fee +${peso(fee)}</span></div></div>
+    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(isIn ? "arrow_downward" : "arrow_upward")}</div><div><strong>${walletLogo(walletInfoForRail(row.rail).id, "small")} ${escapeHtml(row.rail)} ${isIn ? "Cash-In" : "Cash-Out"}</strong><p>${isIn ? "To" : "From"}: ${escapeHtml(row.customer_name)} (${escapeHtml(row.mobile)})</p>${row.receipt_reference ? `<p class="txn-gcash-ref">${escapeHtml(row.rail)} ref ${escapeHtml(row.receipt_reference)}</p>` : ""}</div></div><div class="transaction-meta"><strong>${isIn ? "+" : "-"}${peso(amount)}</strong><span>${escapeHtml(meta)} • Fee +${peso(fee)}</span></div></div>
     ${voided ? `<p class="void-note">${icon("warning")} Voided${row.voided_by_name ? ` by ${escapeHtml(row.voided_by_name)}` : ""}: ${escapeHtml(row.void_reason)}</p>` : ""}
     <div class="transaction-ref"><code>${reference}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge${voided ? " voided" : ""}">${voided ? "Voided" : "Recorded"}</span>${canVoid(row) ? `<button class="icon-button" style="width:36px;height:36px" data-void="${reference}" aria-label="Void this record">${icon("delete")}</button>` : ""}<button class="icon-button" style="width:36px;height:36px" data-print="${reference}" aria-label="Print receipt">${icon("print")}</button></div></div>
   </article>`;
 }
 
 function render(view = "dashboard") {
+  state.view = view;
+  if (state.dashboard) state.wallets = walletsFromDashboard(state.dashboard);
+  resolveWallet();
+  state.renderedWalletId = state.walletId;
   app.innerHTML = view === "dashboard" ? dashboardView()
     : view === "cash-in" ? cashInView()
     : view === "cash-out" ? cashOutView()
@@ -395,6 +580,7 @@ function render(view = "dashboard") {
     else item.removeAttribute("aria-current");
   });
   bindView(view);
+  bindWalletSwitcher(view);
   paintQueueBanners();
   window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
@@ -416,7 +602,7 @@ function bindView(view) {
     document.getElementById("securityStripButton")?.addEventListener("click", openAccountCenter);
     document.getElementById("showWalletQrButton")?.addEventListener("click", openWalletQr);
     document.getElementById("syncBalanceButton")?.addEventListener("click", openBalanceSync);
-    document.getElementById("editWalletButton")?.addEventListener("click", openWalletSettings);
+    document.getElementById("editWalletButton")?.addEventListener("click", openWalletManager);
     document.getElementById("editFeesButton")?.addEventListener("click", openFeeSettings);
     document.getElementById("setupWalletButton")?.addEventListener("click", openWalletSettings);
     document.getElementById("teamButton")?.addEventListener("click", openTeam);
@@ -461,8 +647,20 @@ async function loadSecurityStatus() {
 }
 
 function paintDashboard(data) {
-  const wallet = data.wallet || null;
-  state.wallet = wallet;
+  state.wallets = walletsFromDashboard(data);
+  const wallet = resolveWallet();
+  // The wallet shown changed (for example the owner turned one off), or the
+  // switcher should appear or disappear: draw the screen again.
+  const switcherShown = Boolean(document.querySelector(".wallet-switch"));
+  const switcherWanted = enabledWallets().length > 1 && state.view !== "ledger";
+  if (state.renderedWalletId !== state.walletId || switcherShown !== switcherWanted) {
+    render(state.view);
+    return;
+  }
+  document.querySelectorAll("[data-wallet-balance]").forEach(element => {
+    const entry = state.wallets.find(item => item.id === element.dataset.walletBalance);
+    element.textContent = state.hideBalances ? "₱•••" : peso((entry?.balanceCents || 0) / 100);
+  });
   state.teamSize = Number(data.teamSize) || 1;
   const totals = data.todayTotals || {};
   const recentTransactions = Array.isArray(data.recentTransactions) ? data.recentTransactions : [];
@@ -474,7 +672,7 @@ function paintDashboard(data) {
   const identity = document.getElementById("walletIdentity");
   if (identity) {
     identity.textContent = wallet
-      ? [wallet.displayName || "GCash wallet", wallet.mobile].filter(Boolean).join(" · ")
+      ? [wallet.displayName || `${W()} wallet`, wallet.mobile].filter(Boolean).join(" · ")
       : "Set up your wallet";
   }
   const synced = document.getElementById("walletSyncedAt");
@@ -496,8 +694,8 @@ function paintDashboard(data) {
   document.querySelectorAll("[data-fee-summary]").forEach(element => {
     element.textContent = feeRulesSummary();
   });
-  setText("cashOutNumber", wallet?.mobile || "GCash number not saved");
-  setText("cashInWalletName", wallet?.displayName || "GCash");
+  setText("cashOutNumber", wallet?.mobile || `${W()} number not saved`);
+  setText("cashInWalletName", wallet?.displayName || W());
   const setupAlert = document.getElementById("walletSetupAlert");
   if (setupAlert) setupAlert.hidden = Boolean(wallet?.displayName && wallet?.mobile && wallet?.hasQr);
   const qrTile = document.getElementById("dashboardQr");
@@ -549,7 +747,7 @@ async function loadAccountDashboard() {
 function bindCashIn() {
   document.querySelectorAll('[data-action="sync-balance"]').forEach(button => button.addEventListener("click", openBalanceSync));
   document.querySelector("[data-open-fees]")?.addEventListener("click", openFeeSettings);
-  document.getElementById("openGcashCashIn")?.addEventListener("click", openGcashApp);
+  document.getElementById("openGcashCashIn")?.addEventListener("click", openWalletApp);
   const input = document.getElementById("cashInReceiptInput");
   input?.addEventListener("change", event => {
     const files = Array.from(event.target.files || []);
@@ -560,6 +758,10 @@ function bindCashIn() {
 
   const cashInput = document.getElementById("planCash");
   const choices = Array.from(document.querySelectorAll("[data-plan-included]"));
+  if (state.cashInPlan) {
+    // Another wallet can have other fee tiers, so the plan is worked out again.
+    state.cashInPlan = computeCashInPlan(state.cashInPlan.cash, state.cashInPlan.included);
+  }
   if (state.cashInPlan) {
     cashInput.value = state.cashInPlan.cash.toFixed(2);
     choices.forEach(choice => choice.classList.toggle("active", choice.dataset.planIncluded === (state.cashInPlan.included ? "yes" : "no")));
@@ -607,11 +809,11 @@ function paintCashInPlan() {
   if (!result) return;
   const plan = state.cashInPlan;
   if (!plan) {
-    result.innerHTML = '<p class="auth-help" style="margin:0">Enter the cash and answer the fee question to see exactly how much to send in GCash.</p>';
+    result.innerHTML = `<p class="auth-help" style="margin:0">Enter the cash and answer the fee question to see exactly how much to send in ${W()}.</p>`;
     return;
   }
   result.innerHTML = `
-    <div class="summary-line total"><span>Send in GCash</span><strong>${peso(plan.send)}</strong></div>
+    <div class="summary-line total"><span>Send in ${W()}</span><strong>${peso(plan.send)}</strong></div>
     <div class="summary-line"><span>Service fee you keep</span><strong>${peso(plan.fee)}</strong></div>
     <div class="summary-line"><span>Cash to collect</span><strong>${peso(plan.collect)}</strong></div>
     <p class="auth-help" style="margin:0">${plan.included
@@ -646,7 +848,7 @@ function extractGcashMobile(rawValue) {
 function bindCashOut() {
   document.querySelectorAll('[data-action="sync-balance"]').forEach(button => button.addEventListener("click", openBalanceSync));
   document.querySelector("[data-open-fees]")?.addEventListener("click", openFeeSettings);
-  document.getElementById("openGcashCashOut")?.addEventListener("click", openGcashApp);
+  document.getElementById("openGcashCashOut")?.addEventListener("click", openWalletApp);
   const input = document.getElementById("cashOutReceiptInput");
   input?.addEventListener("change", event => {
     const files = Array.from(event.target.files || []);
@@ -673,12 +875,12 @@ function feeStripMarkup() {
   if (!isOwner()) {
     return `<div class="fee-strip">
       <div class="fee-strip-icon">${icon("payments")}</div>
-      <div class="fee-strip-copy"><strong>Service fees</strong><span data-fee-summary>${escapeHtml(feeRulesSummary())}</span></div>
+      <div class="fee-strip-copy"><strong>${W()} service fees</strong><span data-fee-summary>${escapeHtml(feeRulesSummary())}</span></div>
     </div>`;
   }
   return `<button class="fee-strip" type="button" data-open-fees aria-label="Edit service fees">
     <div class="fee-strip-icon">${icon("payments")}</div>
-    <div class="fee-strip-copy"><strong>Service fees</strong><span data-fee-summary>${escapeHtml(feeRulesSummary())}</span></div>
+    <div class="fee-strip-copy"><strong>${W()} service fees</strong><span data-fee-summary>${escapeHtml(feeRulesSummary())}</span></div>
     <span class="fee-strip-action">Edit ›</span>
   </button>`;
 }
@@ -733,7 +935,7 @@ function mergeReceiptParses(results) {
 async function handleReceiptFiles(type, files) {
   const selected = (files || []).filter(file => file && /^image\//.test(file.type || "image/"));
   if (!selected.length) {
-    showToast("Choose a screenshot image of the GCash receipt.");
+    showToast(`Choose a screenshot image of the ${W()} receipt.`);
     return;
   }
   const prefix = receiptReadoutPrefix(type);
@@ -841,7 +1043,7 @@ function readReviewValues(type) {
   const gcashRef = document.getElementById("reviewGcashRefInput")?.value.trim() || "";
   const isIn = type === "in";
   // The receipt amount is what actually left (cash-in) or reached (cash-out)
-  // the GCash wallet, so it is always the amount recorded. The fee only
+  // the wallet, so it is always the amount recorded. The fee only
   // changes the cash: collected on top for a cash-in, kept back on a cash-out.
   const cashCollected = isIn ? round2(amount + fee) : Math.max(0, round2(amount - fee));
   return {
@@ -862,9 +1064,10 @@ function ledgerlyReceiptMarkup(details) {
     ${details.status ? `<div class="receipt-line"><span>Status</span><strong>${escapeHtml(details.status)}</strong></div>` : ""}
     <div class="receipt-line"><span>Reference</span><strong>${escapeHtml(details.reference || "Generated on save")}</strong></div>
     ${details.time ? `<div class="receipt-line"><span>Date</span><strong>${escapeHtml(details.time)}</strong></div>` : ""}
-    <div class="receipt-line"><span>Customer</span><strong>${escapeHtml(details.name || "GCash customer")}</strong></div>
-    <div class="receipt-line"><span>GCash number</span><strong>${escapeHtml(details.mobile || "—")}</strong></div>
-    ${details.gcashRef ? `<div class="receipt-line"><span>GCash reference</span><strong>${escapeHtml(details.gcashRef)}</strong></div>` : ""}
+    ${details.walletName ? `<div class="receipt-line"><span>Wallet</span><strong>${escapeHtml(details.walletName)}</strong></div>` : ""}
+    <div class="receipt-line"><span>Customer</span><strong>${escapeHtml(details.name || "Customer")}</strong></div>
+    <div class="receipt-line"><span>${escapeHtml(details.walletName || "Wallet")} number</span><strong>${escapeHtml(details.mobile || "—")}</strong></div>
+    ${details.gcashRef ? `<div class="receipt-line"><span>${escapeHtml(details.walletName || "Wallet")} reference</span><strong>${escapeHtml(details.gcashRef)}</strong></div>` : ""}
     ${details.cashier ? `<div class="receipt-line"><span>Cashier</span><strong>${escapeHtml(details.cashier)}</strong></div>` : ""}
     <div class="receipt-line"><span>${escapeHtml(details.amountLabel || "Amount")}</span><strong>${peso(details.amount)}</strong></div>
     <div class="receipt-line"><span>Service fee</span><strong>${peso(details.fee)}</strong></div>
@@ -877,7 +1080,7 @@ function updateReviewPreview(type) {
   const totals = document.getElementById("reviewTotals");
   if (totals) {
     totals.innerHTML = `
-      <div class="summary-line"><span>${values.isIn ? "GCash sent (receipt)" : "GCash received (receipt)"}</span><strong>${peso(values.amount)}</strong></div>
+      <div class="summary-line"><span>${values.isIn ? `${W()} sent (receipt)` : `${W()} received (receipt)`}</span><strong>${peso(values.amount)}</strong></div>
       <div class="summary-line"><span>Service fee</span><strong>${values.isIn ? "+" : "−"}${peso(values.fee)}</strong></div>
       <div class="summary-line total"><span>${values.isIn ? "Customer pays cash" : "Cash to hand"}</span><strong>${peso(values.cashCollected)}</strong></div>
     `;
@@ -898,10 +1101,11 @@ function updateReviewPreview(type) {
     receipt.innerHTML = ledgerlyReceiptMarkup({
       title: values.isIn ? "Cash-In Receipt" : "Cash-Out Receipt",
       reference: "",
-      name: values.name || "GCash customer",
+      walletName: W(),
+      name: values.name || `${W()} customer`,
       mobile: values.mobileDisplay,
       gcashRef: values.gcashRef,
-      amountLabel: values.isIn ? "GCash sent" : "GCash received",
+      amountLabel: values.isIn ? `${W()} sent` : `${W()} received`,
       amount: values.amount,
       fee: values.fee,
       totalLabel: values.isIn ? "Cash to collect" : "Cash to hand",
@@ -923,14 +1127,14 @@ function openTransactionReview(type, parsed) {
   const mobile = parsed?.mobile || "";
   const gcashRef = parsed?.reference || "";
   openModal(`
-    <div class="sheet-header"><div><h3>${isIn ? "Review cash-in" : "Review cash-out"}</h3><span class="eyebrow">${isIn ? "Receipt · fee · Ledgerly receipt" : "Received receipt · Ledgerly receipt"}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="sheet-header"><div><h3>${isIn ? "Review cash-in" : "Review cash-out"}</h3><span class="eyebrow">${W()} · ${isIn ? "Receipt · fee · Ledgerly receipt" : "Received receipt · Ledgerly receipt"}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <p class="review-plan" id="reviewPlanNote" hidden></p>
     <div class="form-card card" style="box-shadow:none;border:0;padding:0">
       <div class="field"><label for="reviewAmountInput">Amount on receipt</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="reviewAmountInput" inputmode="decimal" autocomplete="off" aria-label="Amount on receipt" value="${parsedAmount ? parsedAmount.toFixed(2) : ""}" placeholder="0.00"></div></div>
       <div class="field"><label for="reviewFeeInput">Service fee</label><div class="input-wrap"><span class="currency">PHP</span><input id="reviewFeeInput" inputmode="decimal" autocomplete="off" aria-label="Service fee" value="${parsedFee ? parsedFee.toFixed(2) : "0.00"}"></div><small class="fee-rule-hint">Tier fee: ${escapeHtml(feeRulesSummary())}. Change it if this customer pays a different fee.</small></div>
       <div class="field"><label for="reviewNameInput">Customer name</label><div class="input-wrap">${icon("person")}<input id="reviewNameInput" maxlength="80" autocomplete="off" value="${escapeHtml(name)}" placeholder="Customer name"></div></div>
-      <div class="field"><label for="reviewMobileInput">Customer GCash number</label><div class="input-wrap">${icon("phone_iphone")}<input id="reviewMobileInput" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${escapeHtml(formatMobileDisplay(mobile))}" placeholder="09XX XXX XXXX"></div></div>
-      <div class="field"><label for="reviewGcashRefInput">GCash reference</label><div class="input-wrap">${icon("tag")}<input id="reviewGcashRefInput" maxlength="40" autocomplete="off" value="${escapeHtml(gcashRef)}" placeholder="From the GCash receipt"></div><small class="fee-rule-hint">Saved with the record so the same receipt can’t be recorded twice.</small></div>
+      <div class="field"><label for="reviewMobileInput">Customer ${W()} number</label><div class="input-wrap">${icon("phone_iphone")}<input id="reviewMobileInput" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${escapeHtml(formatMobileDisplay(mobile))}" placeholder="09XX XXX XXXX"></div></div>
+      <div class="field"><label for="reviewGcashRefInput">${W()} reference</label><div class="input-wrap">${icon("tag")}<input id="reviewGcashRefInput" maxlength="40" autocomplete="off" value="${escapeHtml(gcashRef)}" placeholder="From the ${W()} receipt"></div><small class="fee-rule-hint">Saved with the record so the same receipt can’t be recorded twice.</small></div>
     </div>
     <div class="review-totals" id="reviewTotals"></div>
     <div class="receipt-preview" style="margin-top:12px"><div id="reviewReceipt"></div></div>
@@ -973,7 +1177,7 @@ async function recordReviewedTransaction(type) {
   const error = document.getElementById("reviewError");
   const button = document.getElementById("recordReviewedTransaction");
   if (values.amount <= 0) {
-    error.textContent = "Enter the amount shown on the GCash receipt.";
+    error.textContent = `Enter the amount shown on the ${W()} receipt.`;
     return;
   }
   if (!values.isIn && values.fee > values.amount) {
@@ -981,7 +1185,7 @@ async function recordReviewedTransaction(type) {
     return;
   }
   if (values.mobile.length < 7) {
-    error.textContent = "Enter the customer's GCash number.";
+    error.textContent = `Enter the customer's ${W()} number.`;
     return;
   }
   if (!values.name) {
@@ -989,20 +1193,25 @@ async function recordReviewedTransaction(type) {
     return;
   }
   const gcashRef = normalizeGcashRef(values.gcashRef);
-  if (gcashRef && loadQueue().some(item => normalizeGcashRef(item.draft.gcashReference) === gcashRef)) {
-    error.textContent = "This GCash receipt is already saved on this phone and waiting to sync.";
+  const walletId = state.walletId;
+  if (gcashRef && loadQueue().some(item =>
+    (item.draft.wallet || "gcash") === walletId &&
+    normalizeGcashRef(item.draft.receiptReference ?? item.draft.gcashReference) === gcashRef)) {
+    error.textContent = `This ${W()} receipt is already saved on this phone and waiting to sync.`;
     return;
   }
   const draft = {
+    wallet: walletId,
     type,
     customerName: values.name,
     mobile: values.mobileDisplay || values.mobile,
     amount: values.amount,
     fee: values.fee,
-    gcashReference: values.gcashRef,
+    receiptReference: values.gcashRef,
     clientId: newClientId()
   };
   const details = {
+    walletName: W(),
     type,
     name: values.name,
     mobile: values.mobileDisplay || values.mobile,
@@ -1060,9 +1269,10 @@ function showRecordedReceipt(data, details) {
         time: formatStoreTime(data.created_at || new Date().toISOString()),
         name: details.name,
         mobile: details.mobile,
+        walletName: details.walletName,
         gcashRef: details.gcashRef,
         cashier: state.teamSize > 1 ? state.user?.name : "",
-        amountLabel: isIn ? "GCash sent" : "GCash received",
+        amountLabel: `${details.walletName || W()} ${isIn ? "sent" : "received"}`,
         amount: details.amount,
         fee: details.fee,
         totalLabel: isIn ? "Cash to collect" : "Cash to hand",
@@ -1110,13 +1320,16 @@ async function loadWalletQrImage() {
   const tile = document.getElementById("dashboardQr");
   if (!tile) return;
   try {
-    const response = await fetch("/api/wallet/qr");
+    const walletId = state.walletId;
+    const response = await fetch(`/api/wallet/qr?wallet=${walletId}`);
     const data = await response.json();
     if (!response.ok || !data.qr) throw new Error(data.error || "Could not load your QR.");
-    tile.innerHTML = `<img alt="Your GCash QR" src="${data.qr}">`;
+    // The cashier may have switched wallets while the image loaded.
+    if (walletId !== state.walletId || !document.contains(tile)) return;
+    tile.innerHTML = `<img alt="Your ${W()} QR" src="${data.qr}">`;
   } catch (error) {
     tile.innerHTML = icon("qr_code_2");
-    showToast(error.message || "Could not load your GCash QR.");
+    showToast(error.message || `Could not load your ${W()} QR.`);
   }
 }
 
@@ -1138,19 +1351,22 @@ async function copyText(value, message) {
 }
 
 function openWalletSettings(draft = {}) {
+  // Called from a click handler the first argument is an event, not a draft.
+  if (draft instanceof Event) draft = {};
+  if (draft.walletId && draft.walletId !== state.walletId) selectWallet(draft.walletId);
   const wallet = state.wallet || {};
   const displayName = draft.displayName !== undefined ? draft.displayName : wallet.displayName || state.user?.name || "";
   const mobile = draft.mobile !== undefined ? draft.mobile : wallet.mobile || "";
   openModal(`
-    <div class="sheet-header"><div><h3>GCash wallet</h3><span class="eyebrow">Your receiving account</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="sheet-header"><div><h3>${walletLogo()} ${W()} wallet</h3><span class="eyebrow">Your receiving account</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <form id="walletForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
-      <div class="field"><label for="walletName">GCash account name</label><div class="input-wrap">${icon("person")}<input id="walletName" maxlength="60" autocomplete="name" value="${escapeHtml(displayName)}" required></div></div>
-      <div class="field"><label for="walletMobile">GCash number</label><div class="input-wrap">${icon("phone_iphone")}<input id="walletMobile" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="09XX XXX XXXX" value="${escapeHtml(mobile)}"></div></div>
+      <div class="field"><label for="walletName">${W()} account name</label><div class="input-wrap">${icon("person")}<input id="walletName" maxlength="60" autocomplete="name" value="${escapeHtml(displayName)}" required></div></div>
+      <div class="field"><label for="walletMobile">${W()} number</label><div class="input-wrap">${icon("phone_iphone")}<input id="walletMobile" type="tel" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="09XX XXX XXXX" value="${escapeHtml(mobile)}"></div></div>
       <div class="field">
-        <label for="walletQrInput">GCash QR</label>
+        <label for="walletQrInput">${W()} QR</label>
         <label class="qr-upload" for="walletQrInput">
-          <div class="wallet-qr-image" id="walletQrUploadPreview">${draft.selectedQr ? `<img alt="Selected GCash QR" src="${draft.selectedQr}">` : wallet.hasQr ? icon("qr_code_2") : icon("add_circle")}</div>
-          <div><strong>${wallet.hasQr ? "Replace your QR" : "Upload your GCash QR"}</strong><span id="walletQrStatus" aria-live="polite">PNG, JPEG or WebP. Use the QR customers send payments to.</span></div>
+          <div class="wallet-qr-image" id="walletQrUploadPreview">${draft.selectedQr ? `<img alt="Selected ${W()} QR" src="${draft.selectedQr}">` : wallet.hasQr ? icon("qr_code_2") : icon("add_circle")}</div>
+          <div><strong>${wallet.hasQr ? "Replace your QR" : `Upload your ${W()} QR`}</strong><span id="walletQrStatus" aria-live="polite">PNG, JPEG or WebP. Use the QR customers send payments to.</span></div>
         </label>
         <input id="walletQrInput" type="file" accept="image/png,image/jpeg,image/webp" hidden>
         <button class="button scan-qr-button" type="button" id="scanWalletQr">${icon("qr_code_2")} Scan QR with camera</button>
@@ -1158,19 +1374,20 @@ function openWalletSettings(draft = {}) {
       <p class="login-error" id="walletError" aria-live="polite"></p>
       <button class="button primary" type="submit">${icon("save")} Save wallet</button>
     </form>
-    <p class="auth-help">Ledgerly stores the QR image and number only. Never share your MPIN or the OTP sent to your phone.</p>
+    <p class="auth-help">Ledgerly stores the QR image and number only. Never share your ${walletInfo().pin} or the OTP sent to your phone.</p>
   `);
 
   let selectedQr = draft.selectedQr || "";
   const preview = document.getElementById("walletQrUploadPreview");
   const qrStatus = document.getElementById("walletQrStatus");
-  if (draft.qrScanned) qrStatus.textContent = "QR scanned. Verify it is your GCash receive QR, then save.";
+  if (draft.qrScanned) qrStatus.textContent = `QR scanned. Verify it is your ${W()} receive QR, then save.`;
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   document.getElementById("scanWalletQr").addEventListener("click", () => {
     const scanDraft = {
       displayName: document.getElementById("walletName").value,
       mobile: document.getElementById("walletMobile").value,
-      selectedQr
+      selectedQr,
+      walletId: state.walletId
     };
     openQrScanner(rawValue => {
       const scannedQr = createQrImage(rawValue, 720);
@@ -1185,7 +1402,7 @@ function openWalletSettings(draft = {}) {
     try {
       const result = await readQrImage(file);
       selectedQr = result.data;
-      preview.innerHTML = `<img alt="Selected GCash QR" src="${selectedQr}">`;
+      preview.innerHTML = `<img alt="Selected ${W()} QR" src="${selectedQr}">`;
       qrStatus.textContent = result.recreated
         ? "QR recreated from its original content for a crisp display."
         : result.decoded
@@ -1203,24 +1420,25 @@ function openWalletSettings(draft = {}) {
     const displayName = document.getElementById("walletName").value.trim();
     const mobile = document.getElementById("walletMobile").value.trim();
     if (!displayName || !mobile) {
-      error.textContent = "Enter the name and mobile number on your GCash account.";
+      error.textContent = `Enter the name and mobile number on your ${W()} account.`;
       return;
     }
     error.textContent = "";
     const button = bottomSheet.querySelector('button[type="submit"]');
     button.disabled = true;
+    const walletId = state.walletId;
     try {
       const response = await fetch("/api/wallet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ displayName, mobile, ...(selectedQr ? { qr: selectedQr } : {}) })
+        body: JSON.stringify({ wallet: walletId, displayName, mobile, ...(selectedQr ? { qr: selectedQr } : {}) })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not save your wallet.");
-      state.wallet = data.wallet;
       closeModal();
+      selectWallet(walletId);
       await loadAccountDashboard();
-      showToast("GCash wallet saved");
+      showToast(`${data.wallet?.name || W()} wallet saved`);
     } catch (saveError) {
       error.textContent = saveError.message || "Could not save your wallet.";
     } finally {
@@ -1396,6 +1614,46 @@ function launchGcashApp() {
   anchor.remove();
 }
 
+// Hint under the "Open" buttons for when the wallet app does not open.
+function walletAppHint() {
+  const info = walletInfo();
+  if (info.id === "gcash") {
+    return `<p class="balance-sync-hint">GCash did not open? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>`;
+  }
+  return `<p class="balance-sync-hint">${info.name} did not open? <a href="https://play.google.com/store/apps/details?id=${info.package}" target="_blank" rel="noopener">Open it from Google Play</a>, or from your home screen.</p>`;
+}
+
+// Maya, GoTyme and MariBank publish no browser-safe link to their home
+// screen, so on Android the intent names the app's package: Chrome opens the
+// app where it can, and otherwise its Google Play page, which has an Open
+// button when the app is installed.
+function walletIntent(info) {
+  const fallback = encodeURIComponent(`https://play.google.com/store/apps/details?id=${info.package}`);
+  return [
+    "intent://open#Intent",
+    `package=${info.package}`,
+    `S.browser_fallback_url=${fallback}`,
+    "end"
+  ].join(";");
+}
+
+function openWalletApp() {
+  const info = walletInfo();
+  if (info.id === "gcash") return openGcashApp();
+  if (/android/i.test(navigator.userAgent)) {
+    state.syncLeftForGcash = true;
+    const anchor = document.createElement("a");
+    anchor.href = walletIntent(info);
+    anchor.rel = "noopener";
+    anchor.hidden = true;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    return;
+  }
+  showToast(`Open the ${info.name} app on your phone, then come back to Ledgerly.`);
+}
+
 function openGcashApp() {
   if (/android/i.test(navigator.userAgent)) {
     state.syncLeftForGcash = true;
@@ -1423,15 +1681,15 @@ function openBalanceSync(options) {
   const current = wallet ? (wallet.balanceCents / 100).toFixed(2) : "";
   const android = /android/i.test(navigator.userAgent);
   openModal(`
-    <div class="sheet-header"><div><h3>Sync GCash balance</h3><span class="eyebrow">Scan · paste · manual</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <p class="auth-help" style="margin-top:0">GCash does not share your balance with other apps. Open GCash, screenshot the balance, then scan or share the screenshot here. Ledgerly reads it on this device — the image is not uploaded.</p>
-    <p class="auth-help" style="margin-top:8px"><strong>Your GCash MPIN stays inside GCash.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
+    <div class="sheet-header"><div><h3>Sync ${W()} balance</h3><span class="eyebrow">Scan · paste · manual</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">${W()} does not share your balance with other apps. Open ${W()}, screenshot the balance, then scan or share the screenshot here. Ledgerly reads it on this device — the image is not uploaded.</p>
+    <p class="auth-help" style="margin-top:8px"><strong>Your ${W()} ${walletInfo().pin} stays inside ${W()}.</strong> Ledgerly never asks for it, stores it, or sends it anywhere.</p>
     <div class="balance-sync-actions">
-      <button class="button primary" type="button" id="openGcashButton">${icon("link")} Open GCash</button>
+      <button class="button primary" type="button" id="openGcashButton">${icon("link")} Open ${W()}</button>
       <label class="button" for="balanceShotInput">${icon("qr_code_scanner")} Scan screenshot</label>
       <button class="button" type="button" id="pasteBalanceButton">${icon("tag")} Paste</button>
     </div>
-    <p class="balance-sync-hint">Still on this screen? <a href="${GCASH_APP_LINK}" target="_blank" rel="noopener">Use GCash's app link</a>.</p>
+    ${walletAppHint()}
     <input type="file" id="balanceShotInput" accept="image/*" hidden>
     <div class="balance-scan-preview" id="balanceScanPreview" hidden>
       <img id="balanceScanImage" alt="Screenshot being read">
@@ -1441,17 +1699,17 @@ function openBalanceSync(options) {
         <div class="balance-scan-bar"><i id="balanceScanBar"></i></div>
       </div>
     </div>
-    <div class="field"><label for="walletBalanceInput">GCash balance</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="walletBalanceInput" inputmode="decimal" autocomplete="off" aria-label="GCash balance" value="${current}" placeholder="0.00"></div></div>
+    <div class="field"><label for="walletBalanceInput">${W()} balance</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="walletBalanceInput" inputmode="decimal" autocomplete="off" aria-label="${W()} balance" value="${current}" placeholder="0.00"></div></div>
     <p class="login-error" id="walletBalanceError" aria-live="polite"></p>
     <button class="button primary" type="button" style="width:100%" id="saveWalletBalance">${icon("sync")} Save balance</button>
     <div class="balance-paste" id="balancePaste" hidden>
-      <textarea id="balancePasteText" placeholder="Paste the GCash text here"></textarea>
+      <textarea id="balancePasteText" placeholder="Paste the ${W()} text here"></textarea>
       <button class="button" type="button" id="usePastedBalance">Use pasted text</button>
     </div>
     <details class="balance-how">
       <summary>How to get the balance</summary>
       <ol>
-        <li>Open GCash and check your wallet balance.</li>
+        <li>Open ${W()} and check your balance.</li>
         <li>Take a screenshot of the screen.</li>
         ${android
           ? "<li>Share the screenshot to Ledgerly, or tap <strong>Scan screenshot</strong> and pick it.</li>"
@@ -1567,7 +1825,7 @@ function openBalanceSync(options) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   };
 
-  document.getElementById("openGcashButton").addEventListener("click", openGcashApp);
+  document.getElementById("openGcashButton").addEventListener("click", openWalletApp);
   document.getElementById("balanceShotInput").addEventListener("change", event => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1582,7 +1840,7 @@ function openBalanceSync(options) {
     } catch {
       pasteArea.hidden = false;
       pasteText.focus();
-      showToast("Paste the GCash text into the box, then tap Use pasted text");
+      showToast(`Paste the ${W()} text into the box, then tap Use pasted text`);
     }
   });
   document.getElementById("usePastedBalance").addEventListener("click", () => {
@@ -1601,20 +1859,20 @@ function openBalanceSync(options) {
     }
     error.textContent = "";
     button.disabled = true;
+    const walletId = state.walletId;
     try {
       const response = await fetch("/api/wallet/balance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ balance })
+        body: JSON.stringify({ wallet: walletId, balance })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not sync your balance.");
-      state.wallet = data.wallet;
       state.pendingShare = null;
       await clearSharedBalance();
       closeModal();
       await loadAccountDashboard();
-      showToast("GCash balance synced");
+      showToast(`${data.wallet?.name || W()} balance synced`);
     } catch (syncError) {
       error.textContent = syncError.message || "Could not sync your balance.";
     } finally {
@@ -1661,21 +1919,21 @@ async function handleSharedBalanceOnLoad() {
 async function openWalletQr() {
   const hasQr = Boolean(state.wallet?.hasQr);
   openModal(`
-    <div class="sheet-header"><div><h3>My GCash QR</h3><span class="eyebrow">Customer scans to send</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="sheet-header"><div><h3>My ${W()} QR</h3><span class="eyebrow">Customer scans to send</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="qr-preview" id="walletQrPreview"><span class="eyebrow">${hasQr ? "Loading your QR…" : "No QR uploaded yet"}</span></div>
-    <div class="summary-line"><span>GCash number</span><strong>${escapeHtml(state.wallet?.mobile || "Not saved")}</strong></div>
+    <div class="summary-line"><span>${W()} number</span><strong>${escapeHtml(state.wallet?.mobile || "Not saved")}</strong></div>
     <div class="sheet-actions">
       <button class="button" type="button" id="copyWalletNumber">${icon("tag")} Copy number</button>
       ${isOwner() ? `<button class="button" type="button" id="editWalletQr">${icon("qr_code_2")} ${hasQr ? "Replace QR" : "Upload QR"}</button>` : ""}
     </div>
-    <p class="auth-help" id="walletQrNote">The customer completes the send in their own GCash app.</p>
+    <p class="auth-help" id="walletQrNote">The customer completes the send in their own ${W()} app.</p>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  document.getElementById("copyWalletNumber").addEventListener("click", () => copyText(state.wallet?.mobile, "GCash number copied"));
+  document.getElementById("copyWalletNumber").addEventListener("click", () => copyText(state.wallet?.mobile, `${W()} number copied`));
   document.getElementById("editWalletQr")?.addEventListener("click", openWalletSettings);
   if (!hasQr) return;
   try {
-    const response = await fetch("/api/wallet/qr");
+    const response = await fetch(`/api/wallet/qr?wallet=${state.walletId}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load your QR.");
     const preview = document.getElementById("walletQrPreview");
@@ -1691,10 +1949,10 @@ async function openWalletQr() {
     }
     if (generated) {
       preview.classList.add("qr-preview-generated");
-      document.getElementById("walletQrNote").textContent = "Recreated from the same content as your uploaded GCash QR.";
+      document.getElementById("walletQrNote").textContent = `Recreated from the same content as your uploaded ${W()} QR.`;
     } else {
-      preview.innerHTML = `<img alt="Your uploaded GCash QR" src="${data.qr}">`;
-      document.getElementById("walletQrNote").textContent = "Showing your uploaded GCash QR image.";
+      preview.innerHTML = `<img alt="Your uploaded ${W()} QR" src="${data.qr}">`;
+      document.getElementById("walletQrNote").textContent = `Showing your uploaded ${W()} QR image.`;
     }
   } catch (error) {
     const preview = document.getElementById("walletQrPreview");
@@ -1945,7 +2203,7 @@ function openQueueSheet() {
       <article class="queue-item${item.error ? " attention" : ""}">
         <div class="queue-item-main">
           <strong>${item.draft.type === "in" ? "Cash-In" : "Cash-Out"} · ${peso(item.draft.amount)} · ${escapeHtml(item.draft.customerName)}</strong>
-          <span>${escapeHtml(formatStoreTime(item.recordedAt))}${item.draft.gcashReference ? ` · GCash ref ${escapeHtml(item.draft.gcashReference)}` : ""}</span>
+          <span>${escapeHtml(formatStoreTime(item.recordedAt))} · ${escapeHtml(walletInfo(item.draft.wallet || "gcash").name)}${(item.draft.receiptReference ?? item.draft.gcashReference) ? ` · ref ${escapeHtml(item.draft.receiptReference ?? item.draft.gcashReference)}` : ""}</span>
           ${item.error ? `<span class="queue-item-error">${escapeHtml(item.error)}</span>` : ""}
         </div>
         <button class="text-button" type="button" data-discard="${escapeHtml(item.clientId)}">Discard</button>
@@ -2013,10 +2271,14 @@ function bindLedger() {
       showToast("You are offline. Reconnect to export the ledger.");
       return;
     }
-    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo });
+    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, wallet: state.ledgerWallet });
     window.location.href = `/api/export?${params}`;
   });
   document.getElementById("reportDateButton")?.addEventListener("click", openDateSelector);
+  document.getElementById("ledgerWallet")?.addEventListener("change", event => {
+    state.ledgerWallet = event.target.value;
+    refreshLedger();
+  });
   document.getElementById("printReportButton")?.addEventListener("click", printLedgerReport);
   const sortSelect = document.getElementById("ledgerSort");
   if (sortSelect) {
@@ -2035,7 +2297,7 @@ async function refreshLedger() {
   if (printButton) printButton.disabled = true;
   list.innerHTML = '<div class="demo-login">Loading transactions…</div>';
   try {
-    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo });
+    const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, wallet: state.ledgerWallet });
     let response;
     try {
       response = await fetch(`/api/transactions?${params}`);
@@ -2057,7 +2319,7 @@ async function refreshLedger() {
     document.getElementById("reportFees").textContent = peso((totals.fees_cents || 0) / 100);
     const recorded = (Number(totals.in_count) || 0) + (Number(totals.out_count) || 0);
     document.getElementById("reportCaption").textContent =
-      `${recorded} transaction${recorded === 1 ? "" : "s"}${totals.voided_count ? ` · ${totals.voided_count} voided` : ""} • ${formatReportRange(state.ledgerFrom, state.ledgerTo)}`;
+      `${recorded} transaction${recorded === 1 ? "" : "s"}${totals.voided_count ? ` · ${totals.voided_count} voided` : ""} • ${ledgerWalletLabel()}${formatReportRange(state.ledgerFrom, state.ledgerTo)}`;
     const truncated = document.getElementById("reportTruncated");
     if (truncated) {
       truncated.hidden = !payload.truncated;
@@ -2121,9 +2383,10 @@ function receiptDetailsForRow(row) {
     time: formatStoreTime(row.created_at),
     name: row.customer_name,
     mobile: row.mobile,
-    gcashRef: row.gcash_reference,
+    walletName: row.rail,
+    gcashRef: row.receipt_reference,
     cashier: state.teamSize > 1 ? row.recorded_by : "",
-    amountLabel: isIn ? "GCash sent" : "GCash received",
+    amountLabel: `${row.rail} ${isIn ? "sent" : "received"}`,
     amount,
     fee,
     totalLabel: isIn ? "Cash collected" : "Cash handed",
@@ -2155,7 +2418,7 @@ function openVoidSheet(reference) {
   const isIn = row.type === "in";
   openModal(`
     <div class="sheet-header"><div><h3>Void this record</h3><span class="eyebrow">${escapeHtml(row.reference)}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <p class="auth-help" style="margin-top:0">Use this for a record entered by mistake, such as a duplicate or a wrong amount. The record stays in the ledger marked <strong>Voided</strong> with your reason, it drops out of the totals, and the recorded GCash balance is ${isIn ? "given back" : "reduced"} by ${peso(row.amount_cents / 100)}. If the transaction really happened with different details, record it again correctly.</p>
+    <p class="auth-help" style="margin-top:0">Use this for a record entered by mistake, such as a duplicate or a wrong amount. The record stays in the ledger marked <strong>Voided</strong> with your reason, it drops out of the totals, and the recorded ${escapeHtml(row.rail)} balance is ${isIn ? "given back" : "reduced"} by ${peso(row.amount_cents / 100)}. If the transaction really happened with different details, record it again correctly.</p>
     <div class="field"><label for="voidReason">Reason</label><div class="input-wrap">${icon("receipt_long")}<input id="voidReason" maxlength="120" autocomplete="off" placeholder="e.g. Recorded twice"></div></div>
     <p class="login-error" id="voidError" aria-live="polite"></p>
     <div class="sheet-actions">
@@ -2202,8 +2465,9 @@ function printLedgerReport() {
     return `<tr class="${row.voided_at ? "voided" : ""}">
       <td>${escapeHtml(formatStoreTime(row.created_at))}</td>
       <td>${isIn ? "Cash-In" : "Cash-Out"}</td>
+      <td>${escapeHtml(row.rail)}</td>
       <td>${escapeHtml(`${row.customer_name} (${row.mobile})`)}</td>
-      <td>${escapeHtml(row.reference)}${row.gcash_reference ? `<br><small>GCash ${escapeHtml(row.gcash_reference)}</small>` : ""}</td>
+      <td>${escapeHtml(row.reference)}${row.receipt_reference ? `<br><small>${escapeHtml(row.rail)} ${escapeHtml(row.receipt_reference)}</small>` : ""}</td>
       <td>${escapeHtml(row.recorded_by || "")}</td>
       <td class="amount">${isIn ? "+" : "-"}${peso(row.amount_cents / 100)}</td>
       <td class="amount">${peso(row.fee_cents / 100)}</td>
@@ -2244,7 +2508,7 @@ function printLedgerReport() {
       </head>
       <body>
         <h1>Ledgerly Report</h1>
-        <div class="range">${escapeHtml(range)} · ${recorded} transactions${totals.voided_count ? ` · ${totals.voided_count} voided (not in totals)` : ""} · times in Philippine time</div>
+        <div class="range">${escapeHtml(ledgerWalletLabel())}${escapeHtml(range)} · ${recorded} transactions${totals.voided_count ? ` · ${totals.voided_count} voided (not in totals)` : ""} · times in Philippine time</div>
         <section class="totals">
           <div class="total"><span>Cash-In</span><strong>${peso((totals.cash_in_cents || 0) / 100)}</strong></div>
           <div class="total"><span>Cash-Out</span><strong>${peso((totals.cash_out_cents || 0) / 100)}</strong></div>
@@ -2252,8 +2516,8 @@ function printLedgerReport() {
         </section>
         ${rows.length < (Number(totals.transaction_count) || 0) ? `<p class="note">Listing the latest ${rows.length} of ${totals.transaction_count} records; the totals include all of them.</p>` : ""}
         <table>
-          <thead><tr><th>Time</th><th>Type</th><th>Customer</th><th>Reference</th><th>Cashier</th><th class="amount">Amount</th><th class="amount">Fee</th><th>Status</th></tr></thead>
-          <tbody>${tableRows || `<tr><td colspan="8">No transactions found for this date range.</td></tr>`}</tbody>
+          <thead><tr><th>Time</th><th>Type</th><th>Wallet</th><th>Customer</th><th>Reference</th><th>Cashier</th><th class="amount">Amount</th><th class="amount">Fee</th><th>Status</th></tr></thead>
+          <tbody>${tableRows || `<tr><td colspan="9">No transactions found for this date range.</td></tr>`}</tbody>
         </table>
       </body>
     </html>`);
@@ -2457,8 +2721,8 @@ async function openShiftHistory() {
 
 async function openTeam() {
   openModal(`
-    <div class="sheet-header"><div><h3>Team</h3><span class="eyebrow">Cashiers share this store’s GCash wallet</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <p class="auth-help" style="margin-top:0">Each cashier signs in with their own email, password and authenticator. They record cash-ins and cash-outs on the same GCash wallet and ledger; only you can change the wallet, QR, fees and team.</p>
+    <div class="sheet-header"><div><h3>Team</h3><span class="eyebrow">Cashiers share this store’s wallets</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">Each cashier signs in with their own email, password and authenticator. They record cash-ins and cash-outs on the same wallets and ledger; only you can change the wallets, QR codes, fees and team.</p>
     <div id="teamMembers"><div class="demo-login">Loading team…</div></div>
     <div class="section-title" style="margin:14px 0 8px"><h3>Invite a cashier</h3></div>
     <div id="inviteResult"></div>
@@ -2646,8 +2910,8 @@ function openNotifications() {
   openModal(`
     <div class="sheet-header"><div><h3>Notifications</h3><span class="eyebrow">Wallet updates</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <div class="ledger-preview">
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("sync")}</div><div class="feed-main"><strong>Balance sync</strong><span>Open Sync balance to scan a GCash screenshot, paste the amount, or type it.</span></div></div></article>
-      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("phone_iphone")}</div><div class="feed-main"><strong>GCash handoff</strong><span>Ledgerly cannot verify payments made in the GCash app.</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("sync")}</div><div class="feed-main"><strong>Balance sync</strong><span>Open Sync balance to scan a wallet screenshot, paste the amount, or type it.</span></div></div></article>
+      <article class="feed-card"><div class="feed-left"><div class="feed-icon">${icon("phone_iphone")}</div><div class="feed-main"><strong>Wallet handoff</strong><span>Ledgerly cannot verify payments made in the GCash, Maya, GoTyme or MariBank apps.</span></div></div></article>
     </div>
   `);
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
@@ -2735,7 +2999,9 @@ function openAuthenticatedApp(user) {
   if (state.user?.id !== user.id) {
     state.dashboard = null;
     state.wallet = null;
+    state.wallets = [];
     state.cashInPlan = null;
+    state.ledgerWallet = "all";
   }
   state.user = user;
   state.offline = false;
@@ -2758,6 +3024,7 @@ function finishSignOut() {
   state.user = null;
   state.dashboard = null;
   state.wallet = null;
+  state.wallets = [];
   clearProfile();
   closeModal();
   showLogin();
@@ -3135,10 +3402,11 @@ function renderFeeTiers(tiers) {
   updateFeePreview();
 }
 
-function openFeeSettings() {
+function openFeeSettings(walletId) {
+  if (typeof walletId === "string" && walletId !== state.walletId) selectWallet(walletId);
   const rules = window.LedgerlyFees.normalizeRules(currentFeeRules()).rules;
   openModal(`
-    <div class="sheet-header"><div><h3>Service fees</h3><span class="eyebrow">Cash-in and cash-out</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="sheet-header"><div><h3>${walletLogo()} ${W()} service fees</h3><span class="eyebrow">Cash-in and cash-out on ${W()}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <p class="auth-help" style="margin-top:0">Each tier covers an amount range: “Amount up to” closes a tier, and the last tier covers everything above it. Pick a fixed peso or a percentage; the cashier can still change the exact fee on a transaction.</p>
     <div class="fee-tiers" id="feeTiers"></div>
     <button class="button" type="button" id="addFeeTier" style="width:100%;margin-top:8px">${icon("add_circle")} Add a tier</button>
@@ -3185,16 +3453,20 @@ async function saveFeeSettings() {
     const response = await fetch("/api/fees", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(normalized.rules)
+      body: JSON.stringify({ ...normalized.rules, wallet: state.walletId })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not save your fee rules.");
-    if (state.wallet) state.wallet.feeRules = data.feeRules;
+    // state.wallets is the same list as state.dashboard.wallets, so this also
+    // updates the copy saved for offline use.
+    const saved = (state.wallets || []).find(wallet => wallet.id === (data.wallet || state.walletId));
+    if (saved) saved.feeRules = data.feeRules;
+    saveProfile();
     const activeView = document.querySelector(".nav-item.active")?.dataset.view || "dashboard";
     closeModal();
-    showToast("Service fee rules saved");
-    if (activeView === "cash-in" || activeView === "cash-out") render(activeView);
-    else openAccountCenter();
+    showToast(`${W()} service fees saved`);
+    render(activeView);
+    if (activeView !== "cash-in" && activeView !== "cash-out" && isOwner()) openWalletManager();
   } catch (saveError) {
     error.textContent = saveError.message || "Could not save your fee rules.";
   } finally {
@@ -3204,28 +3476,31 @@ async function saveFeeSettings() {
 
 async function openAccountCenter() {
   let walletLoadError = "";
-  if (!state.wallet) {
+  if (!state.wallets?.length) {
     try {
-      const response = await fetch("/api/wallet");
+      const response = await fetch("/api/wallets");
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not load your GCash wallet.");
-      state.wallet = data.wallet;
+      if (!response.ok) throw new Error(data.error || "Could not load your wallets.");
+      state.wallets = data.wallets || [];
+      resolveWallet();
     } catch (error) {
-      walletLoadError = error.message || "Could not load your GCash wallet.";
+      walletLoadError = error.message || "Could not load your wallets.";
     }
   }
   const wallet = state.wallet;
-  const walletRow = wallet
-    ? `<article class="wallet-row">
-        <div class="wallet-row-icon">${icon(wallet.hasQr ? "qr_code_2" : "account_balance_wallet")}</div>
+  const shown = enabledWallets();
+  const walletRow = shown.length
+    ? shown.map(entry => `<article class="wallet-row">
+        <div class="wallet-row-icon">${walletLogo(entry.id)}</div>
         <div class="wallet-row-main">
-          <div class="wallet-row-name">GCash <span class="eyebrow">${wallet.hasQr ? "QR saved" : "No QR yet"}</span></div>
-          <span>${escapeHtml(wallet.displayName || "Account name not saved")}</span>
-          <span>${escapeHtml(wallet.mobile || "GCash number not saved")}</span>
+          <div class="wallet-row-name">${escapeHtml(entry.name)} <span class="eyebrow">${entry.hasQr ? "QR saved" : "No QR yet"}</span></div>
+          <span>${escapeHtml(entry.displayName || "Account name not saved")}</span>
+          <span>${escapeHtml(entry.mobile || `${entry.name} number not saved`)}</span>
+          <span>Fees: ${escapeHtml(window.LedgerlyFees.describeRules(entry.feeRules || window.LedgerlyFees.DEFAULT_FEE_RULES))}</span>
         </div>
-        <div class="wallet-row-balance">${state.hideBalances ? "₱•••" : peso((wallet.balanceCents || 0) / 100)}</div>
-      </article>`
-    : `<div class="${walletLoadError ? "login-error" : "demo-login"}">${escapeHtml(walletLoadError || "No GCash wallet saved yet.")}</div>`;
+        <div class="wallet-row-balance">${state.hideBalances ? "₱•••" : peso((entry.balanceCents || 0) / 100)}</div>
+      </article>`).join("")
+    : `<div class="${walletLoadError ? "login-error" : "demo-login"}">${escapeHtml(walletLoadError || "No wallet saved yet.")}</div>`;
 
   openModal(`
     <div class="sheet-header">
@@ -3249,10 +3524,8 @@ async function openAccountCenter() {
     <div id="recoveryCodesPanel"></div>
     <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
     <p class="auth-help app-version">Ledgerly ${APP_VERSION} · Cloudflare Workers</p>
-    <div class="section-title" style="margin:14px 0 8px"><h3>GCash wallet</h3>${isOwner() ? '<button class="text-button" id="editWalletFromCenter">Edit ›</button>' : ""}</div>
+    <div class="section-title" style="margin:14px 0 8px"><h3>Wallets</h3>${isOwner() ? '<button class="text-button" id="editWalletFromCenter">Manage ›</button>' : ""}</div>
     <div class="wallet-list">${walletRow}</div>
-    <div class="section-title" style="margin:14px 0 8px"><h3>Service fees</h3>${isOwner() ? '<button class="text-button" id="editFeesFromCenter">Edit ›</button>' : ""}</div>
-    <div class="fee-summary" id="feeSummary">${escapeHtml(feeRulesSummary())}</div>
     ${isOwner() ? `<button class="button" style="width:100%;margin-top:14px" id="teamFromCenter">${icon("manage_accounts")} Team & cashiers</button>` : ""}
     <button class="button" style="width:100%;margin-top:8px" id="shiftsFromCenter">${icon("receipt_long")} ${isOwner() ? "Shift history" : "My shifts"}</button>
     <button class="button" style="width:100%;margin-top:14px" id="logoutAllButton">${icon("devices")} Sign out all devices</button>
@@ -3262,8 +3535,7 @@ async function openAccountCenter() {
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   bottomSheet.querySelector("#editProfileButton").addEventListener("click", openProfileEditor);
   bottomSheet.querySelector("#changePasswordButton").addEventListener("click", openPasswordChange);
-  bottomSheet.querySelector("#editWalletFromCenter")?.addEventListener("click", openWalletSettings);
-  bottomSheet.querySelector("#editFeesFromCenter")?.addEventListener("click", openFeeSettings);
+  bottomSheet.querySelector("#editWalletFromCenter")?.addEventListener("click", openWalletManager);
   bottomSheet.querySelector("#teamFromCenter")?.addEventListener("click", openTeam);
   bottomSheet.querySelector("#shiftsFromCenter").addEventListener("click", openShiftHistory);
   bottomSheet.querySelector("#recoveryCodesButton").addEventListener("click", async () => {
@@ -3475,6 +3747,7 @@ if ("serviceWorker" in navigator) {
 
 function startSignedIn(user, { offline = false } = {}) {
   state.user = user;
+  state.walletId = savedWalletId();
   state.offline = offline;
   document.querySelector(".app-shell").classList.remove("signed-out");
   bindShell();

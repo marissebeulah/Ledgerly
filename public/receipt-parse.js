@@ -1,5 +1,6 @@
 /*
- * GCash receipt text parsing for the cash-in reader.
+ * Wallet receipt text parsing (GCash, Maya, GoTyme, MariBank) for the
+ * cash-in and cash-out readers.
  *
  * This file has no DOM dependencies so it can be exercised from Node during
  * development. It accepts the raw text returned by OCR (or text pasted from
@@ -148,8 +149,20 @@
     return runs.sort((a, b) => Number(b.length === 13) - Number(a.length === 13) || b.length - a.length)[0] || "";
   }
 
+  // Maya and some bank receipts print letter-and-digit references in groups,
+  // such as "6A1B 2C3D 4E5F". Only a line made of such groups counts, so a
+  // name or a date next to the label is never taken for a reference.
+  function groupedReference(text) {
+    const value = String(text || "").trim().replace(/^[:#.\-\s]+/, "");
+    if (!/^[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*$/.test(value)) return "";
+    const joined = value.replace(/[ -]/g, "").toUpperCase();
+    if (joined.length < 6 || joined.length > 40 || !/\d/.test(joined)) return "";
+    if (/^(09\d{9}|639\d{9})$/.test(joined)) return "";
+    return joined;
+  }
+
   function pickReference(lines) {
-    const labelPattern = /\b(reference|ref\.?\s*(no|number)?|transaction\s*(no|id)|trace\s*(no|number)?|control\s*(no|number)?)\b/i;
+    const labelPattern = /\b(reference(?:\s*(?:no|number|id|code)\b)?|ref\.?\s*(no|number|id)?|transaction\s*(no|id|number|ref)|transfer\s*(no|id)|invoice\s*(no|number)|trace\s*(no|number)?|control\s*(no|number)?)\b/i;
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
       const label = labelPattern.exec(line);
@@ -158,9 +171,13 @@
       const afterLabel = line.slice(label.index + label[0].length);
       const labelledRuns = referenceDigitRuns(afterLabel);
       if (labelledRuns.length) return preferredReference(labelledRuns);
+      const labelledGroups = groupedReference(afterLabel);
+      if (labelledGroups) return labelledGroups;
 
       const nextLineRuns = referenceDigitRuns(lines[index + 1]);
       if (nextLineRuns.length) return preferredReference(nextLineRuns);
+      const nextLineGroups = groupedReference(lines[index + 1]);
+      if (nextLineGroups) return nextLineGroups;
 
       const tokens = afterLabel
         .replace(/[^A-Za-z0-9]/g, " ")
@@ -187,7 +204,7 @@
 
   function pickMobile(lines) {
     const mobilePattern = /(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}/;
-    const labelled = lines.find(line => /\b(to|recipient|send to|gcash number|mobile)\b/i.test(line) && mobilePattern.test(line));
+    const labelled = lines.find(line => /\b(to|recipient|send to|gcash number|maya number|account number|mobile)\b/i.test(line) && mobilePattern.test(line));
     if (labelled) {
       const mobile = normalizeMobile(labelled.match(mobilePattern)[0]);
       if (mobile) return mobile;
@@ -203,7 +220,7 @@
   }
 
   function pickRecipient(lines) {
-    const skip = /^(gcash|send money|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient)\b/i;
+    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|transfer successful|transfer|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient)\b/i;
     const isName = value => Boolean(value) &&
       !/^[\d\s+()\-]+$/.test(value) &&
       !skip.test(value) &&

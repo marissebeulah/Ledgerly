@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Exercises the GCash receipt parser with the layouts a cashier is likely to
+// Exercises the wallet receipt parser (GCash, Maya, GoTyme, MariBank) with the layouts a cashier is likely to
 // screenshot. Run with `npm run test:receipt`.
 
 import "../public/receipt-parse.js";
@@ -103,6 +103,55 @@ You sent PHP 1,500.00
 Reference No.
 123 456 789 0123`,
     expect: { amount: 1500, reference: "1234567890123" }
+  },
+  {
+    name: "Maya send with a letter-and-digit reference",
+    text: `Maya
+Send money
+Sent successfully
+PHP 1,500.00
+to Ana Reyes
++63 917 555 1234
+Reference ID
+6A1B 2C3D 4E5F
+Date Dec 4, 2026`,
+    expect: { amount: 1500, reference: "6A1B2C3D4E5F", recipient: "Ana Reyes", mobile: "09175551234" }
+  },
+  {
+    name: "Maya reference on the label line",
+    text: `Maya
+You sent PHP 300.00
+Reference ID 6A1B 2C3D 4E5F`,
+    expect: { amount: 300, reference: "6A1B2C3D4E5F" }
+  },
+  {
+    name: "MariBank transfer with a transaction ID",
+    text: `MariBank
+Transfer Successful
+Amount ₱2,000.00
+Transfer to
+Juan Cruz
+0918 222 3333
+Transaction ID 202612041234567
+Fee ₱0.00`,
+    expect: { amount: 2000, fee: 0, reference: "202612041234567", recipient: "Juan Cruz", mobile: "09182223333" }
+  },
+  {
+    name: "GoTyme send with a transaction reference",
+    text: `GoTyme Bank
+Send Money
+You sent PHP 750.00
+to Lea Santos
+09175550000
+Transaction reference 98765432109`,
+    expect: { amount: 750, reference: "98765432109", recipient: "Lea Santos", mobile: "09175550000" }
+  },
+  {
+    name: "A name after a reference label is not a reference",
+    text: `Ref No.
+Juan Cruz
+PHP 5.00`,
+    expect: { reference: "" }
   }
 ];
 

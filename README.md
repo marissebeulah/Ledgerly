@@ -132,7 +132,7 @@ The dashboard shows a **Sign-in protection** strip with the authenticator status
 
 Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
 
-**Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or a GCash integration. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a GCash transfer or guarantee that the app shortcut opens the Send Money screen; check the GCash app before recording a payment or handing over cash. GCash account details and uploaded QR images are stored in D1 without encryption at rest. Do not use this app to hold funds or store sensitive credentials.
+**Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or an integration with GCash, Maya, GoTyme or MariBank. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a transfer in any of these apps or guarantee that an app shortcut opens the send screen; check the wallet app before recording a payment or handing over cash. Wallet account details and uploaded QR images are stored in D1 without encryption at rest. Do not use this app to hold funds or store sensitive credentials.
 
 ## Moving to another Cloudflare account
 
@@ -171,9 +171,21 @@ Neither account's secrets are stored in the repo; `wrangler.jsonc` stays pointed
 npx wrangler d1 execute ledgerly --remote --config wrangler.secondary.jsonc --file=.d1-export/ledgerly-data.sql
 ```
 
-## GCash wallet
+## Wallets: GCash, Maya, GoTyme and MariBank
 
-Choose **Wallet & QR** on the dashboard to save the GCash account name and mobile number and upload or camera-scan the QR customers should pay. Scanned/uploaded QR content is recreated locally for a sharper display when it can be decoded; otherwise Ledgerly keeps the image fallback.
+A store can run four wallets side by side: **GCash**, **Maya**, **GoTyme** and **MariBank**. Each one works the same way, with its own account name and number, QR, synced balance, service-fee tiers and receipt references. The owner opens **Wallets** on the dashboard (or **Manage** under Wallets in Profile & Security) to turn each one on or off and to set its **Number & QR** and **Service fees**. Saving a wallet's details also turns it on. At least one wallet stays on; turning one off hides it from the switcher but keeps its details, balance and records, so turning it back on picks up where it left off.
+
+When more than one wallet is on, the dashboard, Cash-In and Cash-Out screens show a switcher with each wallet's balance. Everything on the screen then follows the chosen wallet: the balance, QR, **Open** button, fee tiers, cash-in calculator, review labels and the balance it records against. The phone remembers the last wallet chosen. Every record carries its wallet (shown on the ledger card, the receipt, the printed report and the CSV), and voiding a record gives the balance back to the wallet it used. The ledger and export can be filtered to one wallet.
+
+Migration `0008_multi_wallet.sql` moves each store's GCash wallet, unchanged and still on, into the new `wallets` table, and adds Maya, GoTyme and MariBank turned off. It renames the transaction column `gcash_reference` to `receipt_reference`; a receipt reference is now unique per wallet in a store, so the same number on a GCash receipt and a Maya receipt are two different receipts. Requests that name no wallet are GCash, so a phone still running 2.12, and records it queued offline, keep working.
+
+**Open Maya**, **Open GoTyme** and **Open MariBank** hand off on Android through an intent naming the app's package (`com.paymaya`, `ph.com.gotyme`, `ph.seabank.seabank`). None of the three publishes a browser-safe link to its home screen, so where Chrome cannot open the app directly it shows the app's Google Play page, whose **Open** button starts it. On other phones Ledgerly asks you to open the app yourself. The receipt reader also understands the letter-and-digit references Maya prints (`6A1B 2C3D 4E5F`) and the **Transaction ID** / **Transaction reference** labels used by MariBank and GoTyme; as with GCash, always check what it read before recording.
+
+The rest of this section describes GCash; the other wallets follow the same steps in their own apps.
+
+### GCash
+
+Choose **Wallets** → **Number & QR** on GCash to save the GCash account name and mobile number and upload or camera-scan the QR customers should pay. Scanned/uploaded QR content is recreated locally for a sharper display when it can be decoded; otherwise Ledgerly keeps the image fallback.
 
 **Sync balance** offers three ways to fill in the number:
 
@@ -189,13 +201,13 @@ For cash-in, step 1 is a calculator: enter the cash the customer hands you and w
 
 The amount recorded is always the amount on the GCash receipt, because that is what actually left (cash-in) or reached (cash-out) the wallet, so Ledgerly's balance stays in step with GCash. The fee only changes the cash: collected on top of a cash-in (customer pays receipt + fee), kept back on a cash-out (cash to hand = receipt − fee). For cash-out, show the saved QR for the customer to scan, then add the received GCash receipt the same way. The app shortcut may open GCash at its home screen instead of pre-filling a recipient or amount.
 
-The **GCash reference** from the receipt is saved with the record, and a store cannot record the same reference twice: a second attempt is refused and names the existing Ledgerly reference. Spaces and dashes are ignored, so `5011 2233 4455` and `501122334455` match.
+The **GCash reference** from the receipt is saved with the record, and a store cannot record the same reference twice on the same wallet: a second attempt is refused and names the existing Ledgerly reference. Spaces and dashes are ignored, so `5011 2233 4455` and `501122334455` match.
 
 Migration `0004_gcash_only.sql` carries over each user's GCash balance and permanently drops the old `bank_accounts` and `user_rail_balances` tables. Back up the database first if those legacy records must be retained elsewhere. Previous transactions remain in the ledger with their original rail labels; new transactions are recorded as GCash.
 
 ## Service fees
 
-Choose **Service fees** on the dashboard, or **Edit** next to Service fees in Profile & Security, to set the cash-in and cash-out fee tiers. Each tier covers an amount range: the first starts at ₱0, **Amount up to** closes a tier, and the last tier applies above every boundary. For example, three tiers — up to ₱500 → ₱5, up to ₱1,000 → ₱8, above ₱1,000 → 2% — charge ₱5 on a ₱300 transaction and ₱30 on a ₱1,500 one. A tier charges either a fixed peso amount or a percentage, and percentage fees can be rounded to the nearest peso. The tiers only supply the default: the review sheet fills in the tier fee for the amount on the receipt, and the cashier can still change the exact fee before recording.
+Choose **Service fees** on the dashboard (for the wallet shown), or **Wallets** → **Service fees** on any wallet, to set that wallet's cash-in and cash-out fee tiers. Each wallet has its own tiers. Each tier covers an amount range: the first starts at ₱0, **Amount up to** closes a tier, and the last tier applies above every boundary. For example, three tiers — up to ₱500 → ₱5, up to ₱1,000 → ₱8, above ₱1,000 → 2% — charge ₱5 on a ₱300 transaction and ₱30 on a ₱1,500 one. A tier charges either a fixed peso amount or a percentage, and percentage fees can be rounded to the nearest peso. The tiers only supply the default: the review sheet fills in the tier fee for the amount on the receipt, and the cashier can still change the exact fee before recording.
 
 ## Reports
 
@@ -203,25 +215,25 @@ Choose **From date** and **To date** to view an inclusive transaction date range
 
 The Cash-In, Cash-Out and Fees totals are calculated by the server over the whole range. The list shows the latest 500 records; when a range has more, a note says so and **Export** gives the full list.
 
-CSV exports retain the original rail label on historical transactions and include the GCash reference, the cash that moved through the drawer, who recorded each record, local time, and void details, plus fee-audit columns: the tier the amount falls in under the current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
+CSV exports include each record's **Wallet** and **Receipt Reference** (older records keep their original label), the cash that moved through the drawer, who recorded each record, local time, and void details, plus fee-audit columns: the tier the amount falls in under that wallet's current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
 
 ### Voiding a record
 
-A record entered by mistake (a duplicate, a wrong amount) can be voided from the ledger with a reason. It stays in the ledger marked **Voided** with who voided it and why, drops out of every total and the shift's expected cash, and its effect on the recorded GCash balance is undone. Its GCash reference is freed, so the transaction can be recorded again correctly. The owner can void any record; a cashier can void only their own.
+A record entered by mistake (a duplicate, a wrong amount) can be voided from the ledger with a reason. It stays in the ledger marked **Voided** with who voided it and why, drops out of every total and the shift's expected cash, and its effect on the recorded balance of the wallet it used is undone. Its receipt reference is freed, so the transaction can be recorded again correctly. The owner can void any record; a cashier can void only their own.
 
 ## Cash drawer shifts
 
 **Open shift** on the dashboard asks for the cash in the drawer. While the shift is open, the dashboard shows the expected drawer cash: starting cash + cash collected on cash-ins (receipt + fee) − cash handed out on cash-outs (receipt − fee). **Close shift** asks for the counted cash and shows whether the drawer balances or is over or short; the result is kept in **Shift history** (owners see every cashier's shifts, cashiers their own). Each cashier has their own shift, and a shift cannot be closed while records are still waiting to sync on that phone.
 
-## Team: cashiers sharing one GCash wallet
+## Team: cashiers sharing the store's wallets
 
 Each account belongs to a store. The person who signs up without an invite code becomes the store's **owner**; migration `0007_stores_shifts_offline.sql` made every existing account the owner of its own store, with its wallet, fees and ledger unchanged.
 
-The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, and sets up their own password and authenticator. Codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallet and ledger; only the owner can change the wallet, QR, fees and team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
+The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, and sets up their own password and authenticator. Codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallets and ledger; only the owner can turn wallets on or off and change their details, QR codes, fees and the team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
 
 ## Recording while offline
 
-If the phone has no connection when a cash-in or cash-out is recorded, Ledgerly saves it on the phone (browser storage), shows the receipt marked **Waiting to sync**, and a banner counts what is waiting. Records upload automatically when the connection returns, keeping the time they were made. Each carries a unique id, so a retry is never stored twice. A record the server refuses (for example a duplicate GCash reference, or a cash-in above the recorded balance) stays on the phone marked **needs attention** until it is retried after a balance sync, or discarded.
+If the phone has no connection when a cash-in or cash-out is recorded, Ledgerly saves it on the phone (browser storage), shows the receipt marked **Waiting to sync**, and a banner counts what is waiting. Records upload automatically when the connection returns, keeping the time they were made. Each carries a unique id, so a retry is never stored twice. A record the server refuses (for example a duplicate receipt reference, or a cash-in above the recorded balance) stays on the phone marked **needs attention** until it is retried after a balance sync, or discarded.
 
 A phone that was signed in also opens offline on its last saved data, so recording can continue. Viewing reports, exporting, shifts and settings need a connection. Signing out keeps unsynced records on the phone; they upload at the next sign-in to the same account there.
 

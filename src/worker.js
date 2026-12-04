@@ -372,7 +372,7 @@ async function accountHasData(db, userId) {
     SELECT
       EXISTS(SELECT 1 FROM transactions WHERE user_id = ?1) AS has_transactions,
       EXISTS(
-        SELECT 1 FROM stores s JOIN gcash_wallets w ON w.store_id = s.id
+        SELECT 1 FROM stores s JOIN wallets w ON w.store_id = s.id
         WHERE s.owner_user_id = ?1 AND (
           w.display_name != '' OR w.mobile != '' OR w.qr_data != '' OR w.fee_rules != '' OR w.balance_cents != 0
         )
@@ -651,7 +651,7 @@ app.post("/api/auth/register/confirm", async c => {
       .bind(matchedStep, user.id)
   ];
   if (!user.store_id) {
-    // A new owner: the store and its shared GCash wallet are created once the
+    // A new owner: the store and its shared wallets are created once the
     // authenticator is confirmed, so abandoned signups leave nothing behind.
     statements.push(
       c.env.DB.prepare("INSERT INTO stores (name, owner_user_id) VALUES (?, ?)").bind(user.name, user.id),
@@ -660,7 +660,9 @@ app.post("/api/auth/register/confirm", async c => {
           store_id = (SELECT id FROM stores WHERE owner_user_id = ?1 ORDER BY id DESC LIMIT 1)
         WHERE id = ?1
       `).bind(user.id),
-      c.env.DB.prepare("INSERT INTO gcash_wallets (store_id) SELECT store_id FROM users WHERE id = ?").bind(user.id)
+      ...WALLET_PROVIDERS.map(provider => c.env.DB.prepare(`
+        INSERT INTO wallets (store_id, provider, enabled) SELECT store_id, ?, ? FROM users WHERE id = ?
+      `).bind(provider.id, provider.id === DEFAULT_WALLET ? 1 : 0, user.id))
     );
   }
   await c.env.DB.batch(statements);
@@ -823,7 +825,7 @@ function sqlTimestamp(date) {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
-/* ---------- GCash wallet ---------- */
+/* ---------- wallets ---------- */
 
 // Mirror of public/fee-rules.js so the server can validate what the client
 // saves. Fees are only defaults: the cashier can override the exact amount on
@@ -924,13 +926,42 @@ function feeTierRangeLabel(match) {
   return index === 0 ? `Up to ₱${tier.upTo}` : `₱${previous} – ₱${tier.upTo}`;
 }
 
+// The four wallets a store can run. `rail` is the name stored on each
+// transaction; `id` is the wallet's key in the wallets table and the API.
+const WALLET_PROVIDERS = [
+  { id: "gcash", name: "GCash" },
+  { id: "maya", name: "Maya" },
+  { id: "gotyme", name: "GoTyme" },
+  { id: "maribank", name: "MariBank" }
+];
+const DEFAULT_WALLET = "gcash";
+
+function walletProvider(id) {
+  return WALLET_PROVIDERS.find(provider => provider.id === id) || null;
+}
+
+function providerForRail(rail) {
+  return WALLET_PROVIDERS.find(provider => provider.name.toLowerCase() === String(rail || "").toLowerCase()) || null;
+}
+
+// Requests without a wallet are GCash, so older app versions and records queued
+// offline before the update keep working.
+function requestedWallet(value) {
+  if (value === undefined || value === null || value === "") return walletProvider(DEFAULT_WALLET);
+  return walletProvider(String(value).toLowerCase());
+}
+
 // The QR image can be ~700 KB, so it is only read by /api/wallet/qr.
 const WALLET_COLUMNS =
-  "store_id, display_name, mobile, balance_cents, balance_synced_at, fee_rules, qr_data != '' AS has_qr";
+  "store_id, provider, enabled, display_name, mobile, balance_cents, balance_synced_at, fee_rules, qr_data != '' AS has_qr";
 
 function publicWallet(row) {
   if (!row) return null;
+  const provider = walletProvider(row.provider);
   return {
+    id: row.provider,
+    name: provider ? provider.name : row.provider,
+    enabled: Boolean(row.enabled),
     displayName: row.display_name,
     mobile: row.mobile,
     balanceCents: row.balance_cents,
@@ -940,82 +971,136 @@ function publicWallet(row) {
   };
 }
 
-function loadWallet(db, storeId) {
-  return db.prepare(`SELECT ${WALLET_COLUMNS} FROM gcash_wallets WHERE store_id = ?`).bind(storeId).first();
+function loadWallet(db, storeId, providerId = DEFAULT_WALLET) {
+  return db.prepare(`SELECT ${WALLET_COLUMNS} FROM wallets WHERE store_id = ? AND provider = ?`)
+    .bind(storeId, providerId)
+    .first();
 }
 
+// Every wallet of the store, in the fixed GCash, Maya, GoTyme, MariBank order.
+async function loadWallets(db, storeId) {
+  const { results } = await db.prepare(`SELECT ${WALLET_COLUMNS} FROM wallets WHERE store_id = ?`).bind(storeId).all();
+  const byId = new Map((results || []).map(row => [row.provider, row]));
+  return WALLET_PROVIDERS.map(provider => publicWallet(byId.get(provider.id) || {
+    provider: provider.id, enabled: 0, display_name: "", mobile: "", balance_cents: 0,
+    balance_synced_at: null, fee_rules: "", has_qr: 0
+  }));
+}
+
+function unknownWallet(c) {
+  return c.json({ error: "Choose GCash, Maya, GoTyme or MariBank." }, 400);
+}
+
+app.get("/api/wallets", requireAuth, async c => {
+  return c.json({ wallets: await loadWallets(c.env.DB, c.get("user").store_id) });
+});
+
 app.get("/api/wallet", requireAuth, async c => {
-  const wallet = await loadWallet(c.env.DB, c.get("user").store_id);
+  const provider = requestedWallet(c.req.query("wallet"));
+  if (!provider) return unknownWallet(c);
+  const wallet = await loadWallet(c.env.DB, c.get("user").store_id, provider.id);
   return c.json({ wallet: publicWallet(wallet) });
 });
 
 app.get("/api/wallet/qr", requireAuth, async c => {
+  const provider = requestedWallet(c.req.query("wallet"));
+  if (!provider) return unknownWallet(c);
   const wallet = await c.env.DB
-    .prepare("SELECT qr_data FROM gcash_wallets WHERE store_id = ?")
-    .bind(c.get("user").store_id)
+    .prepare("SELECT qr_data FROM wallets WHERE store_id = ? AND provider = ?")
+    .bind(c.get("user").store_id, provider.id)
     .first();
-  if (!wallet || !wallet.qr_data) return c.json({ error: "No GCash QR saved yet." }, 404);
+  if (!wallet || !wallet.qr_data) return c.json({ error: `No ${provider.name} QR saved yet.` }, 404);
   return c.json({ qr: wallet.qr_data });
 });
 
+// Saving a wallet's details also turns it on.
 app.post("/api/wallet", requireAuth, requireOwner, async c => {
   const body = await readBody(c);
+  const provider = requestedWallet(body.wallet);
+  if (!provider) return unknownWallet(c);
   const displayName = String(body.displayName || "").trim();
   const mobile = String(body.mobile || "").trim();
   const qr = body.qr === undefined || body.qr === null ? "" : String(body.qr);
   if (!displayName || displayName.length > 60) {
-    return c.json({ error: "Enter the name on your GCash account." }, 400);
+    return c.json({ error: `Enter the name on your ${provider.name} account.` }, 400);
   }
   if (mobile.length > 30) {
-    return c.json({ error: "Enter a valid GCash number." }, 400);
+    return c.json({ error: `Enter a valid ${provider.name} number.` }, 400);
   }
   if (qr && (!QR_IMAGE_PATTERN.test(qr) || qr.length > MAX_QR_IMAGE_LENGTH)) {
-    return c.json({ error: "Upload a PNG, JPEG or WebP image of your GCash QR." }, 400);
+    return c.json({ error: `Upload a PNG, JPEG or WebP image of your ${provider.name} QR.` }, 400);
   }
   const storeId = c.get("user").store_id;
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (store_id, display_name, mobile, qr_data, created_at, updated_at)
-    VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))
-    ON CONFLICT(store_id) DO UPDATE SET
+    INSERT INTO wallets (store_id, provider, enabled, display_name, mobile, qr_data, created_at, updated_at)
+    VALUES (?, ?, 1, ?, ?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(store_id, provider) DO UPDATE SET
+      enabled = 1,
       display_name = excluded.display_name,
       mobile = excluded.mobile,
-      qr_data = CASE WHEN excluded.qr_data = '' THEN gcash_wallets.qr_data ELSE excluded.qr_data END,
+      qr_data = CASE WHEN excluded.qr_data = '' THEN wallets.qr_data ELSE excluded.qr_data END,
       updated_at = datetime('now')
-  `).bind(storeId, displayName, mobile, qr).run();
-  const wallet = await loadWallet(c.env.DB, storeId);
+  `).bind(storeId, provider.id, displayName, mobile, qr).run();
+  const wallet = await loadWallet(c.env.DB, storeId, provider.id);
   return c.json({ wallet: publicWallet(wallet) });
+});
+
+// Turning a wallet off hides it from cashiers; its details, balance and
+// records are kept, so turning it back on picks up where it left off.
+app.post("/api/wallet/enabled", requireAuth, requireOwner, async c => {
+  const body = await readBody(c);
+  const provider = requestedWallet(body.wallet);
+  if (!provider || !body.wallet) return unknownWallet(c);
+  const enabled = body.enabled === true;
+  const storeId = c.get("user").store_id;
+  if (!enabled) {
+    const others = await c.env.DB
+      .prepare("SELECT COUNT(*) AS count FROM wallets WHERE store_id = ? AND enabled = 1 AND provider != ?")
+      .bind(storeId, provider.id)
+      .first();
+    if (!others || !others.count) return c.json({ error: "Keep at least one wallet turned on." }, 400);
+  }
+  await c.env.DB.prepare(`
+    INSERT INTO wallets (store_id, provider, enabled) VALUES (?, ?, ?)
+    ON CONFLICT(store_id, provider) DO UPDATE SET enabled = excluded.enabled, updated_at = datetime('now')
+  `).bind(storeId, provider.id, enabled ? 1 : 0).run();
+  return c.json({ wallets: await loadWallets(c.env.DB, storeId) });
 });
 
 app.post("/api/fees", requireAuth, requireOwner, async c => {
   const body = await readBody(c);
+  const provider = requestedWallet(body.wallet);
+  if (!provider) return unknownWallet(c);
   const parsed = normalizeFeeRules(body);
   if (parsed.error) return c.json({ error: parsed.error }, 400);
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (store_id, fee_rules, created_at, updated_at)
-    VALUES (?, ?, datetime('now'), datetime('now'))
-    ON CONFLICT(store_id) DO UPDATE SET
+    INSERT INTO wallets (store_id, provider, fee_rules, created_at, updated_at)
+    VALUES (?, ?, ?, datetime('now'), datetime('now'))
+    ON CONFLICT(store_id, provider) DO UPDATE SET
       fee_rules = excluded.fee_rules,
       updated_at = datetime('now')
-  `).bind(c.get("user").store_id, JSON.stringify(parsed.rules)).run();
-  return c.json({ feeRules: parsed.rules });
+  `).bind(c.get("user").store_id, provider.id, JSON.stringify(parsed.rules)).run();
+  return c.json({ wallet: provider.id, feeRules: parsed.rules });
 });
 
 app.post("/api/wallet/balance", requireAuth, async c => {
   const body = await readBody(c);
+  const provider = requestedWallet(body.wallet);
+  if (!provider) return unknownWallet(c);
   const balanceCents = cents(body.balance);
   if (!Number.isSafeInteger(balanceCents) || balanceCents < 0 || balanceCents > MAX_WALLET_BALANCE_CENTS) {
-    return c.json({ error: "Enter the balance shown in your GCash app." }, 400);
+    return c.json({ error: `Enter the balance shown in your ${provider.name} app.` }, 400);
   }
   const storeId = c.get("user").store_id;
   await c.env.DB.prepare(`
-    INSERT INTO gcash_wallets (store_id, balance_cents, balance_synced_at, created_at, updated_at)
-    VALUES (?, ?, datetime('now'), datetime('now'), datetime('now'))
-    ON CONFLICT(store_id) DO UPDATE SET
+    INSERT INTO wallets (store_id, provider, balance_cents, balance_synced_at, created_at, updated_at)
+    VALUES (?, ?, ?, datetime('now'), datetime('now'), datetime('now'))
+    ON CONFLICT(store_id, provider) DO UPDATE SET
       balance_cents = excluded.balance_cents,
       balance_synced_at = excluded.balance_synced_at,
       updated_at = datetime('now')
-  `).bind(storeId, balanceCents).run();
-  const wallet = await loadWallet(c.env.DB, storeId);
+  `).bind(storeId, provider.id, balanceCents).run();
+  const wallet = await loadWallet(c.env.DB, storeId, provider.id);
   return c.json({ wallet: publicWallet(wallet) });
 });
 
@@ -1023,7 +1108,7 @@ app.post("/api/wallet/balance", requireAuth, async c => {
 
 const TRANSACTION_COLUMNS = `
   t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents,
-  t.status, t.created_at, t.gcash_reference, t.voided_at, t.void_reason, t.user_id,
+  t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id,
   COALESCE(u.name, '') AS recorded_by, COALESCE(v.name, '') AS voided_by_name`;
 
 const TRANSACTION_FROM = `
@@ -1171,8 +1256,8 @@ app.get("/api/shifts", requireAuth, async c => {
 app.get("/api/dashboard", requireAuth, async c => {
   const user = c.get("user");
   const today = localDate(c.env);
-  const [wallet, todayTotals, recent, shiftRow, team] = await Promise.all([
-    loadWallet(c.env.DB, user.store_id),
+  const [wallets, todayTotals, recent, shiftRow, team] = await Promise.all([
+    loadWallets(c.env.DB, user.store_id),
     ledgerTotals(c.env.DB, ["t.store_id = ?", "date(t.created_at, ?) = ?"], [user.store_id, localModifier(c.env), today]),
     c.env.DB.prepare(`
       SELECT ${TRANSACTION_COLUMNS} ${TRANSACTION_FROM}
@@ -1183,7 +1268,9 @@ app.get("/api/dashboard", requireAuth, async c => {
       .bind(user.store_id).first()
   ]);
   return c.json({
-    wallet: publicWallet(wallet),
+    wallets,
+    // Kept for app versions from before multiple wallets.
+    wallet: wallets.find(wallet => wallet.id === DEFAULT_WALLET) || null,
     today,
     todayTotals,
     recentTransactions: recent.results || [],
@@ -1200,6 +1287,14 @@ app.get("/api/transactions", requireAuth, async c => {
   const params = [storeId];
   const dateError = dateConditions(c, conditions, params);
   if (dateError) return c.json({ error: dateError }, 400);
+  // A wallet filter narrows the totals as well as the rows.
+  const walletFilter = c.req.query("wallet");
+  if (walletFilter && walletFilter !== "all") {
+    const provider = walletProvider(String(walletFilter).toLowerCase());
+    if (!provider) return unknownWallet(c);
+    conditions.push("t.rail = ?");
+    params.push(provider.name);
+  }
   // Totals cover the whole date range, however many rows are listed.
   const totals = await ledgerTotals(c.env.DB, conditions, params);
 
@@ -1212,7 +1307,7 @@ app.get("/api/transactions", requireAuth, async c => {
     rowParams.push(type);
   }
   if (query) {
-    rowConditions.push("(LOWER(t.reference) LIKE ? OR LOWER(t.customer_name) LIKE ? OR LOWER(t.mobile) LIKE ? OR LOWER(t.gcash_reference) LIKE ?)");
+    rowConditions.push("(LOWER(t.reference) LIKE ? OR LOWER(t.customer_name) LIKE ? OR LOWER(t.mobile) LIKE ? OR LOWER(t.receipt_reference) LIKE ?)");
     rowParams.push(`%${query}%`, `%${query}%`, `%${query}%`, `%${query}%`);
   }
   const { results } = await c.env.DB.prepare(`
@@ -1228,7 +1323,7 @@ app.get("/api/transactions", requireAuth, async c => {
   });
 });
 
-function normalizeGcashReference(value) {
+function normalizeReceiptReference(value) {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 40);
 }
 
@@ -1241,16 +1336,21 @@ async function transactionByReference(db, storeId, reference) {
     .first();
 }
 
-async function duplicateReceiptResponse(c, storeId, gcashReference) {
+async function duplicateReceiptResponse(c, storeId, provider, receiptReference) {
   const duplicate = await c.env.DB.prepare(`
     SELECT reference FROM transactions
-    WHERE store_id = ? AND gcash_reference = ? AND voided_at IS NULL
-  `).bind(storeId, gcashReference).first();
+    WHERE store_id = ? AND rail = ? AND receipt_reference = ? AND voided_at IS NULL
+  `).bind(storeId, provider.name, receiptReference).first();
   if (!duplicate) return null;
   return c.json({
-    error: `This GCash receipt is already recorded as ${duplicate.reference}. Void that record first if it was wrong.`,
+    error: `This ${provider.name} receipt is already recorded as ${duplicate.reference}. Void that record first if it was wrong.`,
     duplicateOf: duplicate.reference
   }, 409);
+}
+
+async function walletBalanceCents(db, storeId, providerId) {
+  const wallet = await loadWallet(db, storeId, providerId);
+  return wallet?.balance_cents ?? 0;
 }
 
 app.post("/api/transactions", requireAuth, async c => {
@@ -1261,6 +1361,8 @@ app.post("/api/transactions", requireAuth, async c => {
       mobile.trim().length === 0 || mobile.length > 30) {
     return c.json({ error: "Invalid transaction details." }, 400);
   }
+  const provider = requestedWallet(body.wallet);
+  if (!provider) return unknownWallet(c);
   const amountCents = cents(amount);
   const feeCents = cents(fee);
   if (!["in", "out"].includes(type) ||
@@ -1271,7 +1373,8 @@ app.post("/api/transactions", requireAuth, async c => {
   if (type === "out" && feeCents > amountCents) {
     return c.json({ error: "The fee cannot be more than the amount received." }, 400);
   }
-  const gcashReference = normalizeGcashReference(body.gcashReference);
+  // `gcashReference` is the field name used by app versions before 2.13.
+  const receiptReference = normalizeReceiptReference(body.receiptReference ?? body.gcashReference);
   const clientId = typeof body.clientId === "string" && CLIENT_ID_PATTERN.test(body.clientId) ? body.clientId : "";
 
   const user = c.get("user");
@@ -1286,12 +1389,16 @@ app.post("/api/transactions", requireAuth, async c => {
       .first();
     if (replay) {
       const existing = await transactionByReference(c.env.DB, storeId, replay.reference);
-      const wallet = await loadWallet(c.env.DB, storeId);
-      return c.json({ ...existing, balanceCents: wallet?.balance_cents ?? 0, replayed: true }, 200);
+      const replayProvider = providerForRail(existing?.rail) || provider;
+      return c.json({
+        ...existing,
+        balanceCents: await walletBalanceCents(c.env.DB, storeId, replayProvider.id),
+        replayed: true
+      }, 200);
     }
   }
-  if (gcashReference) {
-    const duplicate = await duplicateReceiptResponse(c, storeId, gcashReference);
+  if (receiptReference) {
+    const duplicate = await duplicateReceiptResponse(c, storeId, provider, receiptReference);
     if (duplicate) return duplicate;
   }
 
@@ -1306,16 +1413,18 @@ app.post("/api/transactions", requireAuth, async c => {
   }
   const createdAtSql = sqlTimestamp(createdAt);
 
-  const wallet = await loadWallet(c.env.DB, storeId);
-  if (!wallet) return c.json({ error: "Save your GCash wallet details first." }, 400);
+  const wallet = await loadWallet(c.env.DB, storeId, provider.id);
+  if (!wallet || !wallet.enabled) {
+    return c.json({ error: `The ${provider.name} wallet is turned off for this store.` }, 400);
+  }
   if (!wallet.display_name || !wallet.mobile) {
-    return c.json({ error: "Complete your GCash wallet setup first." }, 400);
+    return c.json({ error: `Complete your ${provider.name} wallet setup first.` }, 400);
   }
   if (type === "in" && amountCents > wallet.balance_cents) {
-    return c.json({ error: "That is more than your recorded GCash balance. Sync your balance first." }, 400);
+    return c.json({ error: `That is more than your recorded ${provider.name} balance. Sync your balance first.` }, 400);
   }
   if (type === "out" && wallet.balance_cents + amountCents > MAX_WALLET_BALANCE_CENTS) {
-    return c.json({ error: "That amount exceeds the supported GCash wallet balance." }, 400);
+    return c.json({ error: `That amount exceeds the supported ${provider.name} wallet balance.` }, 400);
   }
 
   const reference = `${type === "in" ? "INP" : "OUT"}-${localDate(c.env, createdAt).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
@@ -1324,13 +1433,13 @@ app.post("/api/transactions", requireAuth, async c => {
   // at the same moment both succeed instead of one getting a conflict.
   const walletUpdate = type === "in"
     ? c.env.DB.prepare(`
-        UPDATE gcash_wallets SET balance_cents = balance_cents - ?1, updated_at = datetime('now')
-        WHERE store_id = ?2 AND balance_cents >= ?1
-      `).bind(amountCents, storeId)
+        UPDATE wallets SET balance_cents = balance_cents - ?1, updated_at = datetime('now')
+        WHERE store_id = ?2 AND provider = ?3 AND balance_cents >= ?1
+      `).bind(amountCents, storeId, provider.id)
     : c.env.DB.prepare(`
-        UPDATE gcash_wallets SET balance_cents = balance_cents + ?1, updated_at = datetime('now')
-        WHERE store_id = ?2 AND balance_cents <= ?3
-      `).bind(amountCents, storeId, MAX_WALLET_BALANCE_CENTS - amountCents);
+        UPDATE wallets SET balance_cents = balance_cents + ?1, updated_at = datetime('now')
+        WHERE store_id = ?2 AND provider = ?3 AND balance_cents <= ?4
+      `).bind(amountCents, storeId, provider.id, MAX_WALLET_BALANCE_CENTS - amountCents);
   let results;
   try {
     results = await c.env.DB.batch([
@@ -1338,21 +1447,21 @@ app.post("/api/transactions", requireAuth, async c => {
       c.env.DB.prepare(`
         INSERT INTO transactions
           (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, cash_cents, status,
-           user_id, store_id, gcash_reference, client_id, created_at, shift_id)
-        SELECT ?1, ?2, 'GCash', ?3, ?4, ?5, ?6, ?7, 'recorded', ?8, ?9, ?10, ?11, ?12,
+           user_id, store_id, receipt_reference, client_id, created_at, shift_id)
+        SELECT ?1, ?2, ?13, ?3, ?4, ?5, ?6, ?7, 'recorded', ?8, ?9, ?10, ?11, ?12,
           (SELECT id FROM shifts
            WHERE user_id = ?8 AND opened_at <= ?12 AND (closed_at IS NULL OR closed_at >= ?12)
            ORDER BY id DESC LIMIT 1)
         WHERE changes() = 1
       `).bind(
         reference, type, customerName.trim(), mobile.trim(), amountCents, feeCents, cashCents,
-        user.id, storeId, gcashReference, clientId, createdAtSql
+        user.id, storeId, receiptReference, clientId, createdAtSql, provider.name
       )
     ]);
   } catch (error) {
     if (/UNIQUE constraint failed/i.test(error.message || "")) {
-      if (gcashReference) {
-        const duplicate = await duplicateReceiptResponse(c, storeId, gcashReference);
+      if (receiptReference) {
+        const duplicate = await duplicateReceiptResponse(c, storeId, provider, receiptReference);
         if (duplicate) return duplicate;
       }
       return c.json({ error: "This transaction was already recorded. Refresh the ledger." }, 409);
@@ -1360,11 +1469,10 @@ app.post("/api/transactions", requireAuth, async c => {
     throw error;
   }
   if (!results[0]?.meta?.changes) {
-    return c.json({ error: "The GCash balance is lower than this cash-in. Sync your balance and try again." }, 409);
+    return c.json({ error: `The ${provider.name} balance is lower than this cash-in. Sync your balance and try again.` }, 409);
   }
   const saved = await transactionByReference(c.env.DB, storeId, reference);
-  const after = await loadWallet(c.env.DB, storeId);
-  return c.json({ ...saved, balanceCents: after?.balance_cents ?? 0 }, 201);
+  return c.json({ ...saved, balanceCents: await walletBalanceCents(c.env.DB, storeId, provider.id) }, 201);
 });
 
 app.post("/api/transactions/:reference/void", requireAuth, async c => {
@@ -1376,24 +1484,25 @@ app.post("/api/transactions/:reference/void", requireAuth, async c => {
     return c.json({ error: "Say why this record is being voided (3 to 120 characters)." }, 400);
   }
   const row = await c.env.DB.prepare(`
-    SELECT id, type, amount_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
+    SELECT id, type, rail, amount_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
   `).bind(user.store_id, reference).first();
   if (!row) return c.json({ error: "Transaction not found." }, 404);
   if (row.voided_at) return c.json({ error: "This transaction is already voided." }, 409);
   if (user.role !== "owner" && row.user_id !== user.id) {
     return c.json({ error: "Only the store owner or the cashier who recorded it can void this." }, 403);
   }
-  // Voiding undoes the record's effect on the recorded GCash balance. The
-  // record itself stays in the ledger, marked voided, for the audit trail.
+  // Voiding undoes the record's effect on the recorded balance of the wallet it
+  // used. The record itself stays in the ledger, marked voided, for the audit trail.
+  const provider = providerForRail(row.rail) || walletProvider(DEFAULT_WALLET);
   const balanceUpdate = row.type === "in"
     ? c.env.DB.prepare(`
-        UPDATE gcash_wallets SET balance_cents = MIN(balance_cents + ?1, ?3), updated_at = datetime('now')
-        WHERE store_id = ?2 AND changes() = 1
-      `).bind(row.amount_cents, user.store_id, MAX_WALLET_BALANCE_CENTS)
+        UPDATE wallets SET balance_cents = MIN(balance_cents + ?1, ?4), updated_at = datetime('now')
+        WHERE store_id = ?2 AND provider = ?3 AND changes() = 1
+      `).bind(row.amount_cents, user.store_id, provider.id, MAX_WALLET_BALANCE_CENTS)
     : c.env.DB.prepare(`
-        UPDATE gcash_wallets SET balance_cents = MAX(balance_cents - ?1, 0), updated_at = datetime('now')
-        WHERE store_id = ?2 AND changes() = 1
-      `).bind(row.amount_cents, user.store_id);
+        UPDATE wallets SET balance_cents = MAX(balance_cents - ?1, 0), updated_at = datetime('now')
+        WHERE store_id = ?2 AND provider = ?3 AND changes() = 1
+      `).bind(row.amount_cents, user.store_id, provider.id);
   await c.env.DB.batch([
     c.env.DB.prepare(`
       UPDATE transactions SET voided_at = datetime('now'), voided_by = ?, void_reason = ?
@@ -1402,8 +1511,7 @@ app.post("/api/transactions/:reference/void", requireAuth, async c => {
     balanceUpdate
   ]);
   const saved = await transactionByReference(c.env.DB, user.store_id, reference);
-  const wallet = await loadWallet(c.env.DB, user.store_id);
-  return c.json({ ...saved, balanceCents: wallet?.balance_cents ?? 0 });
+  return c.json({ ...saved, balanceCents: await walletBalanceCents(c.env.DB, user.store_id, provider.id) });
 });
 
 /* ---------- team ---------- */
@@ -1491,22 +1599,32 @@ app.get("/api/export", requireAuth, async c => {
   const params = [storeId];
   const dateError = dateConditions(c, conditions, params);
   if (dateError) return c.json({ error: dateError }, 400);
+  const walletFilter = c.req.query("wallet");
+  if (walletFilter && walletFilter !== "all") {
+    const provider = walletProvider(String(walletFilter).toLowerCase());
+    if (!provider) return unknownWallet(c);
+    conditions.push("t.rail = ?");
+    params.push(provider.name);
+  }
   const { results } = await c.env.DB.prepare(`
     SELECT ${TRANSACTION_COLUMNS}, datetime(t.created_at, ?) AS local_time, datetime(t.voided_at, ?) AS local_voided
     ${TRANSACTION_FROM}
     WHERE ${conditions.join(" AND ")} ORDER BY t.id DESC
   `).bind(localModifier(c.env), localModifier(c.env), ...params).all();
-  const wallet = await loadWallet(c.env.DB, storeId);
-  const feeRules = feeRulesFromRow(wallet);
+  // Each record is compared with the fee tiers of the wallet it used.
+  const feeRulesByRail = new Map(
+    (await loadWallets(c.env.DB, storeId)).map(wallet => [wallet.name.toLowerCase(), wallet.feeRules])
+  );
   const csv = [
-    "Reference,Type,Rail,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,GCash Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason",
+    "Reference,Type,Wallet,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,Receipt Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason",
     ...(results || []).map(row => {
       const amount = row.amount_cents / 100;
       const chargedFee = row.fee_cents / 100;
+      const feeRules = feeRulesByRail.get(String(row.rail).toLowerCase()) || DEFAULT_FEE_RULES;
       const tierFee = computeFeeForRules(feeRules, amount);
       return [
         row.reference, row.type, row.rail, row.customer_name, row.mobile,
-        amount.toFixed(2), chargedFee.toFixed(2), (row.cash_cents / 100).toFixed(2), row.gcash_reference,
+        amount.toFixed(2), chargedFee.toFixed(2), (row.cash_cents / 100).toFixed(2), row.receipt_reference,
         feeTierRangeLabel(matchingFeeTier(feeRules, amount)),
         tierFee.toFixed(2), Math.abs(tierFee - chargedFee) < 0.005 ? "Yes" : "No",
         row.voided_at ? "voided" : row.status, row.recorded_by, row.local_time,

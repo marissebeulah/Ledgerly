@@ -168,6 +168,15 @@ await expect("cash-in calculator, offline queue, shifts and team are in the bund
     : "a 2.12 feature is missing from the bundle"
 );
 
+await expect("GCash, Maya, GoTyme and MariBank wallets are in the bundle", "/app.js", {}, response =>
+  response.status === 200 &&
+  ["gcash", "maya", "gotyme", "maribank"].every(id => response.body.includes(`id: "${id}"`)) &&
+  response.body.includes("openWalletManager") &&
+  response.body.includes("/api/wallet/enabled")
+    ? true
+    : "a wallet or the wallet manager is missing from the bundle"
+);
+
 await expect("service worker marks offline API answers", "/service-worker.js", {}, response =>
   response.body.includes("X-Ledgerly-Offline") ? true : "offline header missing"
 );
@@ -178,7 +187,9 @@ for (const [name, path, method] of [
   ["anonymous team read is rejected", "/api/team", "GET"],
   ["anonymous invite is rejected", "/api/team/invites", "POST"],
   ["anonymous void is rejected", "/api/transactions/INP-00000000-000000000/void", "POST"],
-  ["anonymous ledger read is rejected", "/api/transactions?from=2026-01-01&to=2026-01-01", "GET"]
+  ["anonymous ledger read is rejected", "/api/transactions?from=2026-01-01&to=2026-01-01", "GET"],
+  ["anonymous wallet list is rejected", "/api/wallets", "GET"],
+  ["anonymous wallet on/off is rejected", "/api/wallet/enabled", "POST"]
 ]) {
   await expect(name, path, method === "POST"
     ? { method, headers: { "content-type": "application/json" }, body: "{}" }

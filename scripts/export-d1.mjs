@@ -22,6 +22,7 @@ const TABLES = [
   "stores",
   "users",
   "gcash_wallets",
+  "wallets",
   "recovery_codes",
   "sessions",
   "shifts",
