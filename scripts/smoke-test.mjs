@@ -26,7 +26,7 @@ async function request(path, init = {}) {
     redirect: "manual",
     signal: AbortSignal.timeout(TIMEOUT_MS)
   });
-  return { status: response.status, body: await response.text() };
+  return { status: response.status, headers: response.headers, body: await response.text() };
 }
 
 async function expect(name, path, init, check) {
@@ -66,6 +66,37 @@ await expect("manifest is valid JSON", "/manifest.webmanifest", {}, response => 
     return "manifest is not valid JSON";
   }
 });
+
+// Static files are served by Cloudflare with public/_headers; the API by the
+// Worker. Both must send the same security headers.
+const SECURITY_HEADERS = [
+  "content-security-policy",
+  "x-content-type-options",
+  "x-frame-options",
+  "referrer-policy",
+  "permissions-policy",
+  "cross-origin-opener-policy",
+  // HSTS is sent over https only, so a local http server leaves it out.
+  ...(base.startsWith("https:") ? ["strict-transport-security"] : [])
+];
+const workerHeaders = (await expect("API sends security headers", "/api/me", {}, response => {
+  const missing = SECURITY_HEADERS.filter(name => !response.headers.get(name));
+  return missing.length ? `missing ${missing.join(", ")}` : true;
+}))?.headers;
+for (const path of ["/", "/app.js", "/vendor/tesseract/tesseract.min.js"]) {
+  await expect(`${path} sends the API's security headers`, path, {}, response => {
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    if (!workerHeaders) return "no API headers to compare";
+    const differs = SECURITY_HEADERS.filter(name => response.headers.get(name) !== workerHeaders.get(name));
+    return differs.length ? `differs from the API: ${differs.join(", ")} (keep public/_headers in step with src/worker.js)` : true;
+  });
+}
+
+await expect("wallet fee is in the bundle", "/app.js", {}, response =>
+  response.body.includes("reviewWalletFeeInput") && response.body.includes("walletFee: values.walletFee")
+    ? true
+    : "wallet fee field is missing"
+);
 
 await expect("service worker serves", "/service-worker.js", {}, response =>
   response.status === 200 && /addEventListener\(\s*["']fetch["']/.test(response.body) ? true : "no fetch handler"

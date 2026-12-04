@@ -257,33 +257,42 @@
     return "";
   }
 
-  function pickMobile(lines) {
+  // The sending wallet's own number (Maya prints it under "Source") is never
+  // the customer's. ownNumbers are the store's wallet numbers, when known.
+  function pickMobile(lines, ownNumbers = []) {
     const mobilePattern = /(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}/;
-    const labelled = lines.find(line => /\b(to|recipient|send to|gcash number|maya number|account number|mobile)\b/i.test(line) && mobilePattern.test(line));
-    if (labelled) {
-      const mobile = normalizeMobile(labelled.match(mobilePattern)[0]);
-      if (mobile) return mobile;
-    }
-    for (const line of lines) {
+    const own = new Set(ownNumbers.map(normalizeMobile).filter(Boolean));
+    const found = [];
+    lines.forEach((line, index) => {
       const match = line.match(mobilePattern);
-      if (match) {
-        const mobile = normalizeMobile(match[0]);
-        if (mobile) return mobile;
-      }
-    }
-    return "";
+      const mobile = match ? normalizeMobile(match[0]) : "";
+      if (!mobile || own.has(mobile)) return;
+      const context = `${lines[index - 1] || ""} ${line}`.toLowerCase();
+      if (/\b(source|from|my wallet|sender)\b/.test(context)) return;
+      const labelled = /\b(to|recipient|send to|destination|gcash number|maya number|account number|mobile)\b/i.test(line);
+      found.push({ mobile, labelled });
+    });
+    return (found.find(item => item.labelled) || found[0] || { mobile: "" }).mobile;
+  }
+
+  // Wallets hide most of a name: "JU••E N.", "JA•••••A FR••Z Y.", which OCR
+  // returns as "JUeeE N.", "JeeeesAFeeZY." or "AF---ZY.". Such a name is not
+  // the customer's name, and neither is the nickname printed under it.
+  function looksMasked(line) {
+    return String(line || "").split(/\s+/).some(word =>
+      /[A-Z](?:e{2,}s?|[•·*\-~]{2,}|[•·*])[A-Z]?/.test(word) && /[A-Z].*[A-Z]/.test(word.replace(/e/g, "")));
   }
 
   function pickRecipient(lines) {
-    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|transfer successful|transfer|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient)\b/i;
+    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|sent money|sent via|transfer successful|transfer|successful|success|completed|reference|ref|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|recipient|source|destination|my wallet|download|share|more actions|express send|by going digital)\b/i;
+    // A name is letters, spaces, dots, apostrophes and hyphens, two to five words.
     const isName = value => Boolean(value) &&
-      !/^[\d\s+()\-]+$/.test(value) &&
+      /^[A-Za-zÀ-ÿÑñ][A-Za-zÀ-ÿÑñ .'\-]*$/.test(value.trim()) &&
+      value.trim().split(/\s+/).length <= 5 &&
       !FIELD_LABEL.test(value) &&
       !/^(mobile|account|number|phone|contact|details|bank)\b/i.test(value) &&
-      !/[*•]/.test(value) &&
-      !skip.test(value) &&
-      !moneyTokens(value).length &&
-      /[A-Za-z]/.test(value);
+      !looksMasked(value) &&
+      !skip.test(value);
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
       const inline = line.match(/\b(?:sent to|send to|recipient|to)\s*[:\-]?\s+(.+)$/i);
@@ -293,11 +302,16 @@
         if (isName(next)) return next.trim();
       }
     }
-    // A name printed just above the recipient's number, with no label.
+    // A receipt that masks the name never shows the real one: any unlabelled
+    // name on it is a saved nickname ("My Chip") or a label.
+    if (lines.some(looksMasked)) return "";
+    // A name printed just above the recipient's number, with no label, unless
+    // a masked name sits just above it (then it is a saved nickname).
     const bareMobile = /^(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}$/;
     for (let index = 1; index < lines.length; index++) {
       const value = lines[index - 1];
       if (bareMobile.test(lines[index]) && isName(value) && value.split(/\s+/).length >= 2 &&
+          !looksMasked(lines[index - 2]) &&
           !/\b(via|send|sent|transfer|successful)\b/i.test(value)) {
         return value.trim();
       }
@@ -311,14 +325,25 @@
     return "";
   }
 
+  // The date as printed ("Nov 29, 2026 12:52 PM", "Dec 02,2026 2:10 PM",
+  // "12/04/2026 3:15 PM"), taken from the text itself so a notification
+  // banner ("Your one-time pin…") is never read as the date.
+  const DATE_TIME = "(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?\\s*(?:[AP]\\.?M\\.?)?)?";
+  const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+  const DATE_PATTERN = new RegExp(
+    "\\b(" +
+      MONTH + "\\s+\\d{1,2},?\\s*\\d{4}" + DATE_TIME + "|" +
+      "\\d{1,2}\\s+" + MONTH + ",?\\s+\\d{4}" + DATE_TIME + "|" +
+      "\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}" + DATE_TIME + "|" +
+      "\\d{4}-\\d{2}-\\d{2}" + DATE_TIME +
+    ")",
+    "i"
+  );
+
   function pickDate(lines) {
-    for (const line of lines) {
-      if (/\b(date|time|transaction date)\b/i.test(line)) {
-        return line.replace(/^.*?\b(date|time|transaction date)\b\s*[:\-]?\s*/i, "").trim();
-      }
-    }
-    const match = lines.find(line => /\b(\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b/i.test(line));
-    return match ? match.trim() : "";
+    const labelled = lines.find(line => /^(transaction\s+)?(date|date\s*(?:&|and)\s*time|time)\b/i.test(line) && DATE_PATTERN.test(line));
+    const line = labelled || lines.find(item => DATE_PATTERN.test(item));
+    return line ? line.match(DATE_PATTERN)[1].trim() : "";
   }
 
   function pickStatus(lines) {
@@ -328,7 +353,8 @@
     return "";
   }
 
-  function parseReceiptText(text) {
+  // options.ownNumbers: the store's own wallet numbers, never the customer's.
+  function parseReceiptText(text, options = {}) {
     const raw = String(text || "");
     const lines = rejoinColumns(cleanLines(raw));
     const amountCandidate = pickAmount(lines);
@@ -346,7 +372,7 @@
       fee,
       reference: pickReference(lines),
       recipient: pickRecipient(lines),
-      mobile: pickMobile(lines),
+      mobile: pickMobile(lines, options.ownNumbers || []),
       date: pickDate(lines),
       status: pickStatus(lines),
       raw

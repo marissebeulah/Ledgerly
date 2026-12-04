@@ -1,0 +1,22 @@
+# Runs the parser and fee-rule tests on every push and pull request.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check src/worker.js
+      - run: node --check public/app.js
+      - run: npm run test:receipt
+      - run: npm run test:fees

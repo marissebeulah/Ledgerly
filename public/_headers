@@ -1,0 +1,19 @@
+# Headers for the files Cloudflare serves straight from public/ (everything but
+# /api/*, /share-target and /vendor/*, which go through src/worker.js). They
+# must match the worker's: keep Content-Security-Policy in step with
+# CONTENT_SECURITY_POLICY there. The smoke test compares the two.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), geolocation=(), microphone=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'
+
+/index.html
+  Cache-Control: no-store
+
+/service-worker.js
+  Cache-Control: no-cache

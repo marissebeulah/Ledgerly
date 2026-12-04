@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.13.3";
+const APP_VERSION = "2.14.0";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -557,7 +557,7 @@ function transactionCard(row) {
     .filter(Boolean).join(" · ");
   const search = `${row.customer_name} ${row.mobile} ${row.rail} ${row.reference} ${row.receipt_reference || ""} ${row.recorded_by || ""}`;
   return `<article class="transaction-card card${voided ? " voided" : ""}" data-type="${row.type}" data-voided="${voided ? 1 : 0}" data-search="${escapeHtml(search)}" data-amount="${amount}">
-    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(isIn ? "arrow_downward" : "arrow_upward")}</div><div><strong>${walletLogo(walletInfoForRail(row.rail).id, "small")} ${escapeHtml(row.rail)} ${isIn ? "Cash-In" : "Cash-Out"}</strong><p>${isIn ? "To" : "From"}: ${escapeHtml(row.customer_name)} (${escapeHtml(row.mobile)})</p>${row.receipt_reference ? `<p class="txn-gcash-ref">${escapeHtml(row.rail)} ref ${escapeHtml(row.receipt_reference)}</p>` : ""}</div></div><div class="transaction-meta"><strong>${isIn ? "+" : "-"}${peso(amount)}</strong><span>${escapeHtml(meta)} • Fee +${peso(fee)}</span></div></div>
+    <div class="transaction-head"><div class="transaction-info"><div class="feed-icon">${icon(isIn ? "arrow_downward" : "arrow_upward")}</div><div><strong>${walletLogo(walletInfoForRail(row.rail).id, "small")} ${escapeHtml(row.rail)} ${isIn ? "Cash-In" : "Cash-Out"}</strong><p>${isIn ? "To" : "From"}: ${escapeHtml(row.customer_name)} (${escapeHtml(row.mobile)})</p>${row.receipt_reference ? `<p class="txn-gcash-ref">${escapeHtml(row.rail)} ref ${escapeHtml(row.receipt_reference)}</p>` : ""}</div></div><div class="transaction-meta"><strong>${isIn ? "+" : "-"}${peso(amount)}</strong><span>${escapeHtml(meta)} • Fee +${peso(fee)}${row.wallet_fee_cents > 0 ? ` • ${escapeHtml(row.rail)} fee −${peso(row.wallet_fee_cents / 100)}` : ""}</span></div></div>
     ${voided ? `<p class="void-note">${icon("warning")} Voided${row.voided_by_name ? ` by ${escapeHtml(row.voided_by_name)}` : ""}: ${escapeHtml(row.void_reason)}</p>` : ""}
     <div class="transaction-ref"><code>${reference}</code><div style="display:flex;align-items:center;gap:6px"><span class="success-badge${voided ? " voided" : ""}">${voided ? "Voided" : "Recorded"}</span>${canVoid(row) ? `<button class="icon-button" style="width:36px;height:36px" data-void="${reference}" aria-label="Void this record">${icon("delete")}</button>` : ""}<button class="icon-button" style="width:36px;height:36px" data-print="${reference}" aria-label="Print receipt">${icon("print")}</button></div></div>
   </article>`;
@@ -1005,6 +1005,11 @@ function readReviewValues(type) {
   const mobileRaw = document.getElementById("reviewMobileInput")?.value.trim() || "";
   const gcashRef = document.getElementById("reviewGcashRefInput")?.value.trim() || "";
   const isIn = type === "in";
+  // What the wallet charged the store for a cash-in send; it comes off the
+  // wallet balance, not the customer's cash.
+  const walletFee = isIn
+    ? Math.max(0, round2(String(document.getElementById("reviewWalletFeeInput")?.value || "").replace(/[^\d.]/g, "")))
+    : 0;
   // The receipt amount is what actually left (cash-in) or reached (cash-out)
   // the wallet, so it is always the amount recorded. The fee only
   // changes the cash: collected on top for a cash-in, kept back on a cash-out.
@@ -1017,6 +1022,7 @@ function readReviewValues(type) {
     mobileDisplay: formatMobileDisplay(mobileRaw),
     gcashRef,
     isIn,
+    walletFee,
     cashCollected
   };
 }
@@ -1046,6 +1052,8 @@ function updateReviewPreview(type) {
       <div class="summary-line"><span>${values.isIn ? `${W()} sent (receipt)` : `${W()} received (receipt)`}</span><strong>${peso(values.amount)}</strong></div>
       <div class="summary-line"><span>Service fee</span><strong>${values.isIn ? "+" : "−"}${peso(values.fee)}</strong></div>
       <div class="summary-line total"><span>${values.isIn ? "Customer pays cash" : "Cash to hand"}</span><strong>${peso(values.cashCollected)}</strong></div>
+      ${values.walletFee > 0 ? `<div class="summary-line"><span>${W()} fee (from your balance)</span><strong>−${peso(values.walletFee)}</strong></div>
+      <div class="summary-line"><span>${W()} balance goes down by</span><strong>${peso(round2(values.amount + values.walletFee))}</strong></div>` : ""}
     `;
   }
   const planNote = document.getElementById("reviewPlanNote");
@@ -1083,12 +1091,12 @@ function openTransactionReview(type, parsed) {
   let parsedAmount = parsed && parsed.amount !== null && parsed.amount !== undefined ? Number(parsed.amount) : 0;
   if (!parsedAmount && plan) parsedAmount = plan.send;
   const matchesPlan = plan && Math.abs(parsedAmount - plan.send) < 0.005;
-  // A receipt that shows no fee ("Free", "₱0.00") says the wallet charged
-  // nothing; it says nothing about this store's service fee, so the tier fee stands.
-  const receiptFee = parsed && Number(parsed.fee) > 0 ? Number(parsed.fee) : null;
-  const parsedFee = receiptFee !== null
-    ? receiptFee
-    : matchesPlan ? plan.fee : computeServiceFee(parsedAmount);
+  // The fee on a wallet receipt is what the wallet charged, never this
+  // store's service fee: that comes from the cash-in plan or the fee tiers.
+  // On a cash-in it is the store's cost (the wallet fee field); on a cash-out
+  // the customer paid it, so it is not recorded.
+  const parsedFee = matchesPlan ? plan.fee : computeServiceFee(parsedAmount);
+  const receiptWalletFee = isIn && parsed && Number(parsed.fee) > 0 ? Number(parsed.fee) : 0;
   const name = parsed?.recipient || "";
   const mobile = parsed?.mobile || "";
   const gcashRef = parsed?.reference || "";
@@ -1098,6 +1106,7 @@ function openTransactionReview(type, parsed) {
     <div class="form-card card" style="box-shadow:none;border:0;padding:0">
       <div class="field"><label for="reviewAmountInput">Amount on receipt</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="reviewAmountInput" inputmode="decimal" autocomplete="off" aria-label="Amount on receipt" value="${parsedAmount ? parsedAmount.toFixed(2) : ""}" placeholder="0.00"></div></div>
       <div class="field"><label for="reviewFeeInput">Service fee</label><div class="input-wrap"><span class="currency">PHP</span><input id="reviewFeeInput" inputmode="decimal" autocomplete="off" aria-label="Service fee" value="${parsedFee ? parsedFee.toFixed(2) : "0.00"}"></div><small class="fee-rule-hint">Tier fee: ${escapeHtml(feeRulesSummary())}. Change it if this customer pays a different fee.</small></div>
+      ${isIn ? `<div class="field"><label for="reviewWalletFeeInput">${W()} fee charged to you</label><div class="input-wrap"><span class="currency">PHP</span><input id="reviewWalletFeeInput" inputmode="decimal" autocomplete="off" aria-label="${W()} fee charged to you" value="${receiptWalletFee.toFixed(2)}"></div><small class="fee-rule-hint">Only if ${W()} charged you for this send (it shows on its receipt, e.g. a bank transfer fee). It comes off your ${W()} balance; the customer's cash does not change.</small></div>` : ""}
       <div class="field"><label for="reviewNameInput">Customer name</label><div class="input-wrap">${icon("person")}<input id="reviewNameInput" maxlength="80" autocomplete="off" value="${escapeHtml(name)}" placeholder="Customer name"></div></div>
       <div class="field"><label for="reviewMobileInput">Customer ${W()} number</label><div class="input-wrap">${icon("phone_iphone")}<input id="reviewMobileInput" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${escapeHtml(formatMobileDisplay(mobile))}" placeholder="09XX XXX XXXX"></div></div>
       <div class="field"><label for="reviewGcashRefInput">${W()} reference</label><div class="input-wrap">${icon("tag")}<input id="reviewGcashRefInput" maxlength="40" autocomplete="off" value="${escapeHtml(gcashRef)}" placeholder="From the ${W()} receipt"></div><small class="fee-rule-hint">Saved with the record so the same receipt can’t be recorded twice.</small></div>
@@ -1110,7 +1119,7 @@ function openTransactionReview(type, parsed) {
   bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
   const amountInput = document.getElementById("reviewAmountInput");
   const feeInput = document.getElementById("reviewFeeInput");
-  let feeEdited = receiptFee !== null;
+  let feeEdited = false;
   amountInput?.addEventListener("input", () => {
     if (!feeEdited && feeInput) {
       const amount = foldFeeAmount(amountInput.value);
@@ -1123,7 +1132,7 @@ function openTransactionReview(type, parsed) {
     feeEdited = true;
     updateReviewPreview(type);
   });
-  ["reviewNameInput", "reviewMobileInput", "reviewGcashRefInput"]
+  ["reviewNameInput", "reviewMobileInput", "reviewGcashRefInput", "reviewWalletFeeInput"]
     .forEach(id => document.getElementById(id)?.addEventListener("input", () => updateReviewPreview(type)));
   updateReviewPreview(type);
   document.getElementById("recordReviewedTransaction").addEventListener("click", () => recordReviewedTransaction(type));
@@ -1173,6 +1182,7 @@ async function recordReviewedTransaction(type) {
     mobile: values.mobileDisplay || values.mobile,
     amount: values.amount,
     fee: values.fee,
+    walletFee: values.walletFee,
     receiptReference: values.gcashRef,
     clientId: newClientId()
   };
@@ -1650,7 +1660,8 @@ async function readReceiptFromImage(blob, onStatus) {
       starting: "Starting the receipt reader…",
       preparing: "Preparing the receipt reader…"
     },
-    parse: parseReceiptText,
+    // The store's own wallet numbers are never the customer's number.
+    parse: text => parseReceiptText(text, { ownNumbers: (state.wallets || []).map(wallet => wallet.mobile).filter(Boolean) }),
     merge: mergeReceiptReads,
     settled: merged => merged.agreed.amount && merged.agreed.reference
   });
@@ -2440,7 +2451,7 @@ async function refreshLedger() {
     document.getElementById("reportFees").textContent = peso((totals.fees_cents || 0) / 100);
     const recorded = (Number(totals.in_count) || 0) + (Number(totals.out_count) || 0);
     document.getElementById("reportCaption").textContent =
-      `${recorded} transaction${recorded === 1 ? "" : "s"}${totals.voided_count ? ` · ${totals.voided_count} voided` : ""} • ${ledgerWalletLabel()}${formatReportRange(state.ledgerFrom, state.ledgerTo)}`;
+      `${recorded} transaction${recorded === 1 ? "" : "s"}${totals.voided_count ? ` · ${totals.voided_count} voided` : ""}${totals.wallet_fees_cents > 0 ? ` · wallet fees paid ${peso(totals.wallet_fees_cents / 100)}` : ""} • ${ledgerWalletLabel()}${formatReportRange(state.ledgerFrom, state.ledgerTo)}`;
     const truncated = document.getElementById("reportTruncated");
     if (truncated) {
       truncated.hidden = !payload.truncated;

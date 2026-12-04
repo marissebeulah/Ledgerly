@@ -21,7 +21,7 @@ npm run dev
 
 Open http://localhost:8787.
 
-`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only.
+`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only. `wrangler.jsonc` sets `PRODUCTION=1`, which blocks the demo account; `npm run dev` turns it off locally with `--var PRODUCTION:0`.
 
 ## Deploy free to a workers.dev domain
 
@@ -50,12 +50,25 @@ This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and th
 - **UI or Worker code change:** `npm run deploy`
 - **Schema change:** add a new file such as `migrations/0003_add_something.sql`, then `npm run db:migrate` followed by `npm run deploy`
 - Never edit a migration that has already been applied; it is recorded and will not run again.
-- Never run `npm run db:seed` against the deployed database; it inserts a demo account with a publicly known password.
+- There is no script that seeds the deployed database: the demo account has a publicly known password. Should it ever get there, `PRODUCTION=1` in `wrangler.jsonc` still blocks it from signing in.
 - Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.12.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.14.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
+
+GitHub runs the receipt-parser and fee-rule tests (`npm run test:receipt`, `npm run test:fees`) on every push and pull request; see `.github/workflows/test.yml`.
+
+## Nightly backups
+
+Every night at 02:00 Manila time (the cron trigger in `wrangler.jsonc`) the Worker copies every table except sign-in sessions into a second D1 database, `ledgerly-backups` (binding `BACKUP_DB`), as SQL that replays into the main database. It keeps every night's copy for 14 days and Sunday copies for six months. The same job deletes expired sign-in sessions.
+
+```bash
+npm run db:backups                        # list the backups
+npm run db:backups -- --day 2026-12-04    # download one to .d1-export/backup-2026-12-04.sql
+```
+
+To restore, take a copy of the current data first (`npm run db:export`, or note a Time Travel bookmark with `npx wrangler d1 time-travel info ledgerly`), then replay the file: `npx wrangler d1 execute ledgerly --remote --file=.d1-export/backup-2026-12-04.sql`. It replaces every table it holds, and everyone signs in again. Backups include password hashes and authenticator secrets, so keep the files private (`.d1-export/` is ignored by git). D1's own Time Travel also restores the main database to any minute in the last 30 days (`npx wrangler d1 time-travel restore ledgerly --timestamp=...`). The backups database lives in the same Cloudflare account; for a copy outside it, download one now and then.
 
 ## Rolling back a bad deploy
 
@@ -87,6 +100,8 @@ Ledgerly includes PWA installation support:
 
 Browser assets live in `public/` and are served from the site root. Source files, migrations, and package files are outside that folder, so they are not exposed over HTTP.
 
+Cloudflare serves those files directly, without running the Worker, except `/api/*`, `/share-target` and `/vendor/*` (`run_worker_first` in `wrangler.jsonc`). Their security headers come from `public/_headers`, which must match the Worker's: when you change `CONTENT_SECURITY_POLICY` in `src/worker.js`, change `public/_headers` too. `npm run smoke` checks that the two agree.
+
 ## Demo account
 
 Local development only, after running `npm run db:seed:local`:
@@ -94,7 +109,7 @@ Local development only, after running `npm run db:seed:local`:
 - Email: `cashier@ledgerly.local`
 - Password: `Ledgerly123!`
 
-Do not run `npm run db:seed` against a deployed database: the seed creates an account with a publicly known password and no second factor. It is intended only for local testing.
+The seed creates an account with a publicly known password and no second factor, so it is for local testing only: there is no script that runs it against the deployed database, and `PRODUCTION=1` blocks the account there.
 
 ## Account security
 
@@ -130,7 +145,7 @@ Then sign in with the password alone and choose **Replace authenticator app** (o
 
 The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; it turns amber at two codes or fewer and red at zero. **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
 
-Set `PRODUCTION=1` as a Worker variable to disable the local demo account, should it ever exist in the database.
+`wrangler.jsonc` sets `PRODUCTION=1`, which disables the local demo account should it ever exist in the database. Sign-in requests also pass Cloudflare's rate limiter (`AUTH_LIMITER`): 20 a minute per IP address and sign-in step, counted across all of Cloudflare's servers, after which the app answers "Too many attempts. Wait a minute and try again."
 
 **Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or an integration with GCash, Maya, GoTyme or MariBank. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a transfer in any of these apps or guarantee that an app shortcut opens the send screen; check the wallet app before recording a payment or handing over cash. Wallet account details and uploaded QR images are stored in D1 without encryption at rest. Do not use this app to hold funds or store sensitive credentials.
 
@@ -220,6 +235,8 @@ Migration `0004_gcash_only.sql` carries over each user's GCash balance and perma
 
 Choose **Service fees** on the dashboard (for the wallet shown), or **Wallets** → **Service fees** on any wallet, to set that wallet's cash-in and cash-out fee tiers. Each wallet has its own tiers. Each tier covers an amount range: the first starts at ₱0, **Amount up to** closes a tier, and the last tier applies above every boundary. For example, three tiers — up to ₱500 → ₱5, up to ₱1,000 → ₱8, above ₱1,000 → 2% — charge ₱5 on a ₱300 transaction and ₱30 on a ₱1,500 one. A tier charges either a fixed peso amount or a percentage, and percentage fees can be rounded to the nearest peso. The tiers only supply the default: the review sheet fills in the tier fee for the amount on the receipt, and the cashier can still change the exact fee before recording.
 
+**Wallet fees.** A fee printed on a wallet receipt is what the wallet charged, not this store's service fee, so it never replaces the tier fee. On a cash-in, the review sheet puts it in **GCash fee charged to you** (or Maya, GoTyme, MariBank): it comes off the wallet's recorded balance together with the amount, and the customer's cash does not change. Change it to 0 if the store did not pay it. A cash-out's receipt fee was the customer's, so it is not recorded. The ledger shows each wallet fee and the total paid in the range, the CSV has a **Wallet Fee PHP** column, and voiding a cash-in returns both the amount and its wallet fee to the balance.
+
 ## Reports
 
 Choose **From date** and **To date** to view an inclusive transaction date range. Dates and times are in Philippine time (UTC+8): timestamps are stored in UTC, and the server converts them for date filters, "today", and the CSV, so a cash-in at 1:30 AM is reported on that day. Set the Worker variable `UTC_OFFSET_MINUTES` to use another offset.
@@ -252,5 +269,6 @@ A phone that was signed in also opens offline on its last saved data, so recordi
 
 - Workers Free: 100,000 requests/day and 10 ms of metered CPU per request. Password hashing uses native WebCrypto PBKDF2, which runs in the runtime's native crypto layer rather than metered JavaScript. Authenticator codes use native HMAC-SHA1 the same way. PBKDF2 is capped at 100,000 iterations because the Workers runtime rejects higher iteration counts at runtime, not at build time, so raising it makes every password check fail in production.
 - D1 Free: several million row reads per day and 5 GB storage. See https://developers.cloudflare.com/d1/platform/pricing/ for current limits.
-- Sign-in rate limiting is kept in Worker memory per isolate, so it is best-effort across Cloudflare's many isolates.
+- Sign-in rate limiting uses Cloudflare's Rate Limiting binding (free on Workers Free), plus a stricter per-isolate count in Worker memory.
+- Cron triggers are free; the nightly backup reads every row once a night and writes one row per 600 KB of SQL.
 - The old SQLite file (`ledgerly.db`) is not used by this version and its data is not migrated automatically.

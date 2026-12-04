@@ -11,6 +11,8 @@ const PBKDF2_ITERATIONS = 100000;
 const QR_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_QR_IMAGE_LENGTH = 700000;
 const MAX_WALLET_BALANCE_CENTS = 100000000000;
+// The most a wallet charges for one send that Ledgerly accepts: ₱1,000.00.
+const MAX_WALLET_FEE_CENTS = 100000;
 
 /* ---------- small utilities ---------- */
 
@@ -357,6 +359,18 @@ app.use("*", async (c, next) => {
   headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   if (c.req.path.startsWith("/api/")) headers.set("Cache-Control", "no-store");
   if (isSecureRequest(c)) headers.set("Strict-Transport-Security", "max-age=31536000");
+});
+
+// Sign-in routes also pass Cloudflare's rate limiter (AUTH_LIMITER in
+// wrangler.jsonc), which counts across Cloudflare's servers; allowRequest's
+// limits below only count within one server's memory.
+app.use("/api/auth/*", async (c, next) => {
+  if (c.env.AUTH_LIMITER && c.req.method === "POST") {
+    const ip = c.req.header("cf-connecting-ip") || "unknown";
+    const { success } = await c.env.AUTH_LIMITER.limit({ key: `${ip}:${c.req.path}` });
+    if (!success) return c.json({ error: "Too many attempts. Wait a minute and try again." }, 429);
+  }
+  await next();
 });
 
 /* ---------- authentication routes ---------- */
@@ -1107,7 +1121,7 @@ app.post("/api/wallet/balance", requireAuth, async c => {
 /* ---------- ledger queries ---------- */
 
 const TRANSACTION_COLUMNS = `
-  t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents,
+  t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents, t.wallet_fee_cents,
   t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id,
   COALESCE(u.name, '') AS recorded_by, COALESCE(v.name, '') AS voided_by_name`;
 
@@ -1124,6 +1138,7 @@ async function ledgerTotals(db, conditions, params) {
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN t.amount_cents END), 0) AS cash_in_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN t.amount_cents END), 0) AS cash_out_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.fee_cents END), 0) AS fees_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.wallet_fee_cents END), 0) AS wallet_fees_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.cash_cents END), 0) AS cash_net_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN 1 ELSE 0 END), 0) AS in_count,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN 1 ELSE 0 END), 0) AS out_count,
@@ -1373,6 +1388,15 @@ app.post("/api/transactions", requireAuth, async c => {
   if (type === "out" && feeCents > amountCents) {
     return c.json({ error: "The fee cannot be more than the amount received." }, 400);
   }
+  // What the wallet itself charged the store for a cash-in send (a bank
+  // transfer fee, say). It leaves the wallet with the amount; the customer's
+  // cash does not change. A cash-out's receipt fee is the customer's, so it is
+  // never recorded. Apps before 2.14 send no wallet fee: 0.
+  const walletFeeCents = type === "in" ? cents(body.walletFee ?? 0) : 0;
+  if (!Number.isSafeInteger(walletFeeCents) || walletFeeCents < 0 || walletFeeCents > MAX_WALLET_FEE_CENTS) {
+    return c.json({ error: "Enter the wallet fee as an amount from ₱0.00 to ₱1,000.00." }, 400);
+  }
+  const debitCents = amountCents + walletFeeCents;
   // `gcashReference` is the field name used by app versions before 2.13.
   const receiptReference = normalizeReceiptReference(body.receiptReference ?? body.gcashReference);
   const clientId = typeof body.clientId === "string" && CLIENT_ID_PATTERN.test(body.clientId) ? body.clientId : "";
@@ -1420,7 +1444,7 @@ app.post("/api/transactions", requireAuth, async c => {
   if (!wallet.display_name || !wallet.mobile) {
     return c.json({ error: `Complete your ${provider.name} wallet setup first.` }, 400);
   }
-  if (type === "in" && amountCents > wallet.balance_cents) {
+  if (type === "in" && debitCents > wallet.balance_cents) {
     return c.json({ error: `That is more than your recorded ${provider.name} balance. Sync your balance first.` }, 400);
   }
   if (type === "out" && wallet.balance_cents + amountCents > MAX_WALLET_BALANCE_CENTS) {
@@ -1435,7 +1459,7 @@ app.post("/api/transactions", requireAuth, async c => {
     ? c.env.DB.prepare(`
         UPDATE wallets SET balance_cents = balance_cents - ?1, updated_at = datetime('now')
         WHERE store_id = ?2 AND provider = ?3 AND balance_cents >= ?1
-      `).bind(amountCents, storeId, provider.id)
+      `).bind(debitCents, storeId, provider.id)
     : c.env.DB.prepare(`
         UPDATE wallets SET balance_cents = balance_cents + ?1, updated_at = datetime('now')
         WHERE store_id = ?2 AND provider = ?3 AND balance_cents <= ?4
@@ -1447,15 +1471,15 @@ app.post("/api/transactions", requireAuth, async c => {
       c.env.DB.prepare(`
         INSERT INTO transactions
           (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, cash_cents, status,
-           user_id, store_id, receipt_reference, client_id, created_at, shift_id)
+           user_id, store_id, receipt_reference, client_id, created_at, shift_id, wallet_fee_cents)
         SELECT ?1, ?2, ?13, ?3, ?4, ?5, ?6, ?7, 'recorded', ?8, ?9, ?10, ?11, ?12,
           (SELECT id FROM shifts
            WHERE user_id = ?8 AND opened_at <= ?12 AND (closed_at IS NULL OR closed_at >= ?12)
-           ORDER BY id DESC LIMIT 1)
+           ORDER BY id DESC LIMIT 1), ?14
         WHERE changes() = 1
       `).bind(
         reference, type, customerName.trim(), mobile.trim(), amountCents, feeCents, cashCents,
-        user.id, storeId, receiptReference, clientId, createdAtSql, provider.name
+        user.id, storeId, receiptReference, clientId, createdAtSql, provider.name, walletFeeCents
       )
     ]);
   } catch (error) {
@@ -1484,7 +1508,7 @@ app.post("/api/transactions/:reference/void", requireAuth, async c => {
     return c.json({ error: "Say why this record is being voided (3 to 120 characters)." }, 400);
   }
   const row = await c.env.DB.prepare(`
-    SELECT id, type, rail, amount_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
+    SELECT id, type, rail, amount_cents, wallet_fee_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
   `).bind(user.store_id, reference).first();
   if (!row) return c.json({ error: "Transaction not found." }, 404);
   if (row.voided_at) return c.json({ error: "This transaction is already voided." }, 409);
@@ -1498,7 +1522,7 @@ app.post("/api/transactions/:reference/void", requireAuth, async c => {
     ? c.env.DB.prepare(`
         UPDATE wallets SET balance_cents = MIN(balance_cents + ?1, ?4), updated_at = datetime('now')
         WHERE store_id = ?2 AND provider = ?3 AND changes() = 1
-      `).bind(row.amount_cents, user.store_id, provider.id, MAX_WALLET_BALANCE_CENTS)
+      `).bind(row.amount_cents + (row.wallet_fee_cents || 0), user.store_id, provider.id, MAX_WALLET_BALANCE_CENTS)
     : c.env.DB.prepare(`
         UPDATE wallets SET balance_cents = MAX(balance_cents - ?1, 0), updated_at = datetime('now')
         WHERE store_id = ?2 AND provider = ?3 AND changes() = 1
@@ -1616,7 +1640,7 @@ app.get("/api/export", requireAuth, async c => {
     (await loadWallets(c.env.DB, storeId)).map(wallet => [wallet.name.toLowerCase(), wallet.feeRules])
   );
   const csv = [
-    "Reference,Type,Wallet,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,Receipt Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason",
+    "Reference,Type,Wallet,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,Receipt Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason,Wallet Fee PHP",
     ...(results || []).map(row => {
       const amount = row.amount_cents / 100;
       const chargedFee = row.fee_cents / 100;
@@ -1628,7 +1652,8 @@ app.get("/api/export", requireAuth, async c => {
         feeTierRangeLabel(matchingFeeTier(feeRules, amount)),
         tierFee.toFixed(2), Math.abs(tierFee - chargedFee) < 0.005 ? "Yes" : "No",
         row.voided_at ? "voided" : row.status, row.recorded_by, row.local_time,
-        row.local_voided || "", row.voided_by_name, row.void_reason
+        row.local_voided || "", row.voided_by_name, row.void_reason,
+        ((row.wallet_fee_cents || 0) / 100).toFixed(2)
       ].map(csvCell).join(",");
     })
   ].join("\n");
@@ -1667,9 +1692,124 @@ app.all("*", async c => {
   return response;
 });
 
+/* ---------- nightly: backup and clean-up ---------- */
+
+// Every night (the cron in wrangler.jsonc) the store's data is copied into the
+// separate BACKUP_DB database as SQL that replays into a database with the
+// same migrations, and expired sign-in sessions are deleted. Sessions are
+// not backed up: they expire within a day. Backups do hold password hashes
+// and authenticator secrets, so BACKUP_DB must stay as private as DB.
+// scripts/backup.mjs lists the backups and downloads one as a .sql file.
+const BACKUP_SKIP_TABLES = new Set(["sessions", "d1_migrations", "sqlite_sequence"]);
+// D1 caps a value at 2 MB; parts stay well under it.
+const BACKUP_PART_CHARS = 600000;
+const BACKUP_DAILY_DAYS = 14;
+const BACKUP_WEEKLY_DAYS = 182;
+
+function sqlLiteral(value) {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "number" || typeof value === "bigint") return String(value);
+  if (typeof value === "boolean") return value ? "1" : "0";
+  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer ? value.buffer : value);
+    return `X'${Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")}'`;
+  }
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+async function backupDatabase(env, now = new Date()) {
+  const day = now.toISOString().slice(0, 10);
+  const { results: tableRows } = await env.DB.prepare(`
+    SELECT name FROM sqlite_master
+    WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
+    ORDER BY name
+  `).all();
+  const tables = tableRows.map(row => row.name).filter(name => !BACKUP_SKIP_TABLES.has(name));
+  const parts = [];
+  let current = [
+    `-- Ledgerly backup of ${now.toISOString()}: ${tables.join(", ")}.`,
+    "-- Replay into a database that has the same migrations applied.",
+    "PRAGMA defer_foreign_keys = true;"
+  ];
+  let size = 0;
+  let rows = 0;
+  const push = line => {
+    if (size + line.length > BACKUP_PART_CHARS && current.length) {
+      parts.push(current.join("\n"));
+      current = [];
+      size = 0;
+    }
+    current.push(line);
+    size += line.length + 1;
+  };
+  // Empty every table before refilling any: deleting users or stores cascades
+  // to their rows, so a later DELETE must not undo an earlier INSERT. Foreign
+  // keys are checked once the replay ends, so the insert order does not matter.
+  for (const table of tables) push(`DELETE FROM "${table}";`);
+  for (const table of tables) {
+    let lastRowid = 0;
+    for (;;) {
+      const { results } = await env.DB
+        .prepare(`SELECT rowid AS backup_rowid, * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT 500`)
+        .bind(lastRowid)
+        .all();
+      if (!results.length) break;
+      for (const row of results) {
+        lastRowid = row.backup_rowid;
+        const columns = Object.keys(row).filter(column => column !== "backup_rowid");
+        push(`INSERT INTO "${table}" (${columns.map(column => `"${column}"`).join(", ")}) VALUES (${columns.map(column => sqlLiteral(row[column])).join(", ")});`);
+        rows++;
+      }
+      if (results.length < 500) break;
+    }
+  }
+  if (current.length) parts.push(current.join("\n"));
+
+  const backups = env.BACKUP_DB;
+  await backups.prepare(`
+    CREATE TABLE IF NOT EXISTS backup_parts (
+      day TEXT NOT NULL,
+      part INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      rows INTEGER NOT NULL DEFAULT 0,
+      sql TEXT NOT NULL,
+      PRIMARY KEY (day, part)
+    )
+  `).run();
+  await backups.batch([
+    backups.prepare("DELETE FROM backup_parts WHERE day = ?").bind(day),
+    ...parts.map((sql, index) => backups
+      .prepare("INSERT INTO backup_parts (day, part, rows, sql) VALUES (?, ?, ?, ?)")
+      .bind(day, index, index === 0 ? rows : 0, sql)),
+    // Keep every backup for two weeks, then Sundays' for six months.
+    backups.prepare(`
+      DELETE FROM backup_parts
+      WHERE (day < date(?1, '-${BACKUP_DAILY_DAYS} days') AND strftime('%w', day) != '0')
+         OR day < date(?1, '-${BACKUP_WEEKLY_DAYS} days')
+    `).bind(day)
+  ]);
+  return { day, tables: tables.length, rows, parts: parts.length };
+}
+
+async function runNightly(env) {
+  const expired = await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')").run();
+  console.log(`Nightly: removed ${expired.meta?.changes ?? 0} expired session(s).`);
+  if (!env.BACKUP_DB) {
+    console.log("Nightly: no BACKUP_DB binding, backup skipped.");
+    return;
+  }
+  const backup = await backupDatabase(env);
+  console.log(`Nightly: backed up ${backup.rows} row(s) from ${backup.tables} table(s) as ${backup.day} (${backup.parts} part(s)).`);
+}
+
 app.onError((error, c) => {
   console.error("Unhandled request error:", error);
   return c.json({ error: "Something went wrong. Try again." }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(controller, env, ctx) {
+    ctx.waitUntil(runNightly(env));
+  }
+};

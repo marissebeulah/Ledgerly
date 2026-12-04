@@ -243,12 +243,73 @@ Free`,
 +63 905 492 2575
 Amount 2,350.00`,
     expect: { recipient: "", mobile: "09054922575", amount: 2350 }
+  },
+  // Shaped on real receipts as OCR reads them (numbers, names and references changed).
+  {
+    name: "Real GCash Express Send under a notification banner",
+    text: `12:52 co (©) Fe 1) B.a G2)
+Your one-time pin. - Please use.. * now ® VV
+JUeeE N.
++63 917 555 0101
+Sent via GCash
+6,000.00
+Total Amount Sent P 6,000.00
+Ref No. 4047 111 222333 Nov 29, 2026 12:52 PM
+@ 279g (gcoze)
+By going digital, you reduce your carbon footprint from
+transportation, paper, and plastic.`,
+    expect: { amount: 6000, reference: "4047111222333", mobile: "09175550101", recipient: "", date: "Nov 29, 2026 12:52 PM" }
+  },
+  {
+    name: "Real GCash receipt read as sparse text, date without a space",
+    text: `Express Send
+JAeeee AFReeZY.
++63 918 555 0202
+Sent via GCash
+Amount
+391.00
+Total Amount Sent
+£391.00
+Ref No. 4047 333 444555
+Dec 02,2026 2:10 PM
+@5 279g core)`,
+    expect: { amount: 391, reference: "4047333444555", mobile: "09185550202", recipient: "", date: "Dec 02,2026 2:10 PM" }
+  },
+  {
+    name: "Real Maya Sent money: nickname, own wallet under Source, ₱0.00 fee",
+    text: `Sent money X
+lo
+My Chip
++639195550303
+- £20.00
+(v] Completed
+Source My Wallet
++63 975 555 0404
+Destination Jeeeee AF---ZY.
+My Chip
++639195550303
+Transaction details N
+Transaction fee £0.00
+Reference ID A1B2C3D4E5F6
+- from ANA STORE
+maya
+MORE ACTIONS`,
+    expect: { amount: 20, fee: 0, reference: "A1B2C3D4E5F6", mobile: "09195550303", recipient: "" }
+  },
+  {
+    name: "The store's own wallet number is never the customer's",
+    text: `Source
++63 975 555 0404
+Sent to
++63 919 555 0303`,
+    options: { ownNumbers: ["09755550404"] },
+    expect: { mobile: "09195550303" }
   }
 ];
 
 let failures = 0;
 for (const testCase of cases) {
-  const parsed = parseReceiptText(testCase.text);
+  const parsed = parseReceiptText(testCase.text, testCase.options);
   const mismatches = Object.entries(testCase.expect)
     .filter(([key, value]) => parsed[key] !== value)
     .map(([key, value]) => `${key}: expected ${JSON.stringify(value)}, got ${JSON.stringify(parsed[key])}`);
