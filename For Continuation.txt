@@ -1,0 +1,3 @@
+remove the pre-entered numbers in the text boxes entered in cash in/cash out. I want the cash in method to just reads the downloaded receipts of the gcash set (cash in). Ledgerly should asks if the customer included the fee in sending his money so the ledgerly can put the fee deduction or not. What I want to be done in cash in portal:
+
+Press cash in button, opens gcash (gcash transactions sending money etc then the user downloads/screenshots the receipt then closes), then the ledgerly asks for receipt screenshot/s, asks for "fee included or not?" then shows its own receipts.
