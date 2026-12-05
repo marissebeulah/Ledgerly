@@ -146,7 +146,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
   height: calc(68px + env(safe-area-inset-bottom));
   padding: 6px max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px, env(safe-area-inset-left));
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   background: rgba(255,255,255,.96);
   border-top: 1px solid var(--line);
   backdrop-filter: blur(16px);
@@ -287,7 +287,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .alert-actions { display: flex; align-items: center; gap: 8px; }
 .alert-actions span { color: var(--muted); font-size: 10px; }
 
-.primary-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.primary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .quick-action {
   min-height: 94px;
   border: 1px solid var(--line);
@@ -550,6 +550,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .ledger-total span { color: var(--muted); font-size: 9px; }
 .ledger-total.highlight { background: #d8f3ef; }
 .ledger-total.highlight strong { color: #006f66; }
+.ledger-total.wide { grid-column: 1 / -1; }
 .transaction-list { display: flex; flex-direction: column; gap: 8px; }
 .transaction-card { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .transaction-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -560,6 +561,9 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .transaction-meta { text-align: right; margin-left: auto; }
 .transaction-meta strong { display: block; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .transaction-meta span { display: block; margin-top: 3px; color: var(--teal); font-size: 9px; }
+.transaction-meta strong.wallet-down { color: var(--rose); }
+.transaction-meta strong.wallet-up { color: var(--teal); }
+.report-legend { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .transaction-ref { min-height: 36px; padding: 6px 8px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; background: #eff4ff; }
 .transaction-ref code { font-size: 9px; color: var(--muted); }
 .success-badge { padding: 4px 7px; border-radius: 999px; background: #d8f3ef; color: #006f66; font-size: 9px; font-weight: 700; }
@@ -817,6 +821,7 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
 .success-badge.voided { background:var(--rose-soft); color:var(--rose); }
 .void-note { display:flex; align-items:center; gap:6px; margin:0; padding:8px 10px; border-radius:10px; background:var(--rose-soft); color:var(--rose); font-size:11px; font-weight:700; }
 .txn-gcash-ref { color:var(--muted); font-size:10px; margin-top:2px; }
+.transaction-info p.txn-product { color:var(--ink); font-weight:700; }
 .report-note { margin:0; padding:10px 12px; border-radius:12px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:11px; line-height:1.45; }
 .report-note[hidden], .review-plan[hidden] { display:none; }
 .review-plan { margin:0 0 12px; padding:10px 12px; border-radius:12px; background:var(--teal-soft); color:#0f766e; font-size:12px; font-weight:700; line-height:1.45; }

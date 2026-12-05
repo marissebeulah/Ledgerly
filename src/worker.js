@@ -1122,7 +1122,7 @@ app.post("/api/wallet/balance", requireAuth, async c => {
 
 const TRANSACTION_COLUMNS = `
   t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents, t.wallet_fee_cents,
-  t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id,
+  t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id, t.category, t.product,
   COALESCE(u.name, '') AS recorded_by, COALESCE(v.name, '') AS voided_by_name`;
 
 const TRANSACTION_FROM = `
@@ -1131,17 +1131,20 @@ const TRANSACTION_FROM = `
   LEFT JOIN users v ON v.id = t.voided_by`;
 
 // Totals for a set of conditions on the "t" alias. Voided records are
-// counted separately and left out of every money total.
+// counted separately and left out of every money total. A load is stored as
+// type 'in' (it sends wallet money like a cash-in) but totalled on its own.
 async function ledgerTotals(db, conditions, params) {
   const row = await db.prepare(`
     SELECT
-      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN t.amount_cents END), 0) AS cash_in_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' AND t.category != 'load' THEN t.amount_cents END), 0) AS cash_in_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN t.amount_cents END), 0) AS cash_out_cents,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.category = 'load' THEN t.amount_cents END), 0) AS load_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.fee_cents END), 0) AS fees_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.wallet_fee_cents END), 0) AS wallet_fees_cents,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL THEN t.cash_cents END), 0) AS cash_net_cents,
-      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' THEN 1 ELSE 0 END), 0) AS in_count,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'in' AND t.category != 'load' THEN 1 ELSE 0 END), 0) AS in_count,
       COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.type = 'out' THEN 1 ELSE 0 END), 0) AS out_count,
+      COALESCE(SUM(CASE WHEN t.voided_at IS NULL AND t.category = 'load' THEN 1 ELSE 0 END), 0) AS load_count,
       COALESCE(SUM(CASE WHEN t.voided_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS voided_count,
       COUNT(*) AS transaction_count
     FROM transactions t WHERE ${conditions.join(" AND ")}
@@ -1317,9 +1320,12 @@ app.get("/api/transactions", requireAuth, async c => {
   const query = String(c.req.query("q") || "").toLowerCase();
   const rowConditions = [...conditions];
   const rowParams = [...params];
-  if (type === "in" || type === "out") {
-    rowConditions.push("t.type = ?");
-    rowParams.push(type);
+  if (type === "in") {
+    rowConditions.push("t.type = 'in' AND t.category != 'load'");
+  } else if (type === "out") {
+    rowConditions.push("t.type = 'out'");
+  } else if (type === "load") {
+    rowConditions.push("t.category = 'load'");
   }
   if (query) {
     rowConditions.push("(LOWER(t.reference) LIKE ? OR LOWER(t.customer_name) LIKE ? OR LOWER(t.mobile) LIKE ? OR LOWER(t.receipt_reference) LIKE ?)");
@@ -1370,7 +1376,16 @@ async function walletBalanceCents(db, storeId, providerId) {
 
 app.post("/api/transactions", requireAuth, async c => {
   const body = await readBody(c);
-  const { type, customerName, mobile, amount, fee } = body;
+  const { type: requestedType, mobile, amount, fee } = body;
+  // A load sends wallet money for the customer exactly like a cash-in, so it
+  // is stored as type 'in' with category 'load' and follows every cash-in rule.
+  const isLoad = requestedType === "load";
+  const type = isLoad ? "in" : requestedType;
+  // A load receipt often shows only the number loaded, so its name is optional.
+  const customerName = isLoad && typeof body.customerName === "string" && !body.customerName.trim()
+    ? "Load customer"
+    : body.customerName;
+  const product = isLoad ? String(body.product ?? "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (typeof type !== "string" || typeof customerName !== "string" || typeof mobile !== "string" ||
       customerName.trim().length === 0 || customerName.length > 80 ||
       mobile.trim().length === 0 || mobile.length > 30) {
@@ -1388,10 +1403,11 @@ app.post("/api/transactions", requireAuth, async c => {
   if (type === "out" && feeCents > amountCents) {
     return c.json({ error: "The fee cannot be more than the amount received." }, 400);
   }
-  // What the wallet itself charged the store for a cash-in send (a bank
-  // transfer fee, say). It leaves the wallet with the amount; the customer's
-  // cash does not change. A cash-out's receipt fee is the customer's, so it is
-  // never recorded. Apps before 2.14 send no wallet fee: 0.
+  // What the wallet itself charged the store for a cash-in or load send (a
+  // bank transfer fee or a load's convenience fee, say). It leaves the wallet
+  // with the amount; the customer's cash does not change. A cash-out's receipt
+  // fee is the customer's, so it is never recorded. Apps before 2.14 send no
+  // wallet fee: 0.
   const walletFeeCents = type === "in" ? cents(body.walletFee ?? 0) : 0;
   if (!Number.isSafeInteger(walletFeeCents) || walletFeeCents < 0 || walletFeeCents > MAX_WALLET_FEE_CENTS) {
     return c.json({ error: "Enter the wallet fee as an amount from ₱0.00 to ₱1,000.00." }, 400);
@@ -1451,7 +1467,7 @@ app.post("/api/transactions", requireAuth, async c => {
     return c.json({ error: `That amount exceeds the supported ${provider.name} wallet balance.` }, 400);
   }
 
-  const reference = `${type === "in" ? "INP" : "OUT"}-${localDate(c.env, createdAt).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
+  const reference = `${isLoad ? "LOD" : type === "in" ? "INP" : "OUT"}-${localDate(c.env, createdAt).replace(/-/g, "")}-${randomInt(100000000, 999999999)}`;
   const cashCents = type === "in" ? amountCents + feeCents : -(amountCents - feeCents);
   // The balance moves relative to its current value, so two cashiers recording
   // at the same moment both succeed instead of one getting a conflict.
@@ -1471,15 +1487,17 @@ app.post("/api/transactions", requireAuth, async c => {
       c.env.DB.prepare(`
         INSERT INTO transactions
           (reference, type, rail, customer_name, mobile, amount_cents, fee_cents, cash_cents, status,
-           user_id, store_id, receipt_reference, client_id, created_at, shift_id, wallet_fee_cents)
+           user_id, store_id, receipt_reference, client_id, created_at, shift_id, wallet_fee_cents,
+           category, product)
         SELECT ?1, ?2, ?13, ?3, ?4, ?5, ?6, ?7, 'recorded', ?8, ?9, ?10, ?11, ?12,
           (SELECT id FROM shifts
            WHERE user_id = ?8 AND opened_at <= ?12 AND (closed_at IS NULL OR closed_at >= ?12)
-           ORDER BY id DESC LIMIT 1), ?14
+           ORDER BY id DESC LIMIT 1), ?14, ?15, ?16
         WHERE changes() = 1
       `).bind(
         reference, type, customerName.trim(), mobile.trim(), amountCents, feeCents, cashCents,
-        user.id, storeId, receiptReference, clientId, createdAtSql, provider.name, walletFeeCents
+        user.id, storeId, receiptReference, clientId, createdAtSql, provider.name, walletFeeCents,
+        isLoad ? "load" : "cash", product
       )
     ]);
   } catch (error) {
@@ -1493,7 +1511,7 @@ app.post("/api/transactions", requireAuth, async c => {
     throw error;
   }
   if (!results[0]?.meta?.changes) {
-    return c.json({ error: `The ${provider.name} balance is lower than this cash-in. Sync your balance and try again.` }, 409);
+    return c.json({ error: `The ${provider.name} balance is lower than this ${isLoad ? "load" : "cash-in"}. Sync your balance and try again.` }, 409);
   }
   const saved = await transactionByReference(c.env.DB, storeId, reference);
   return c.json({ ...saved, balanceCents: await walletBalanceCents(c.env.DB, storeId, provider.id) }, 201);
@@ -1613,7 +1631,9 @@ app.post("/api/team/members/:id/remove", requireAuth, requireOwner, async c => {
 
 function csvCell(value) {
   let text = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  // A plain number such as -990.00 is not a formula; quoting it would make a
+  // spreadsheet read it as text and leave it out of its sums.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)) text = `'${text}`;
   return `"${text.replace(/"/g, '""')}"`;
 }
 
@@ -1640,20 +1660,26 @@ app.get("/api/export", requireAuth, async c => {
     (await loadWallets(c.env.DB, storeId)).map(wallet => [wallet.name.toLowerCase(), wallet.feeRules])
   );
   const csv = [
-    "Reference,Type,Wallet,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,Receipt Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason,Wallet Fee PHP",
+    "Reference,Type,Wallet,Customer,Mobile,Amount PHP,Fee PHP,Cash PHP,Receipt Reference,Tier,Tier Fee PHP,Fee Matches Tier,Status,Recorded By,Created (local),Voided (local),Voided By,Void Reason,Wallet Fee PHP,Wallet Change PHP,Product",
     ...(results || []).map(row => {
       const amount = row.amount_cents / 100;
       const chargedFee = row.fee_cents / 100;
       const feeRules = feeRulesByRail.get(String(row.rail).toLowerCase()) || DEFAULT_FEE_RULES;
       const tierFee = computeFeeForRules(feeRules, amount);
+      // Signed like Cash PHP but for the wallet: a cash-in sends the amount and
+      // its wallet fee out of the wallet, a cash-out brings the amount in.
+      const walletChangeCents = row.type === "in"
+        ? -(row.amount_cents + (row.wallet_fee_cents || 0))
+        : row.amount_cents;
       return [
-        row.reference, row.type, row.rail, row.customer_name, row.mobile,
+        row.reference, row.category === "load" ? "load" : row.type, row.rail, row.customer_name, row.mobile,
         amount.toFixed(2), chargedFee.toFixed(2), (row.cash_cents / 100).toFixed(2), row.receipt_reference,
         feeTierRangeLabel(matchingFeeTier(feeRules, amount)),
         tierFee.toFixed(2), Math.abs(tierFee - chargedFee) < 0.005 ? "Yes" : "No",
         row.voided_at ? "voided" : row.status, row.recorded_by, row.local_time,
         row.local_voided || "", row.voided_by_name, row.void_reason,
-        ((row.wallet_fee_cents || 0) / 100).toFixed(2)
+        ((row.wallet_fee_cents || 0) / 100).toFixed(2),
+        (walletChangeCents / 100).toFixed(2), row.product || ""
       ].map(csvCell).join(",");
     })
   ].join("\n");

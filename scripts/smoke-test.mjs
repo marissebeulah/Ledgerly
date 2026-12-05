@@ -104,6 +104,17 @@ await expect("wallet fee is in the bundle", "/app.js", {}, response =>
     : "wallet fee field is missing"
 );
 
+await expect("Load screen is in the bundle", "/app.js", {}, response =>
+  response.body.includes("function loadView") && response.body.includes("reviewProductInput") &&
+  response.body.includes('id="loadReceiptInput"')
+    ? true
+    : "Load screen is missing"
+);
+
+await expect("Load tab is in the app shell", "/", {}, response =>
+  response.body.includes('data-view="load"') ? true : "Load tab is missing"
+);
+
 await expect("service worker serves", "/service-worker.js", {}, response =>
   response.status === 200 && /addEventListener\(\s*["']fetch["']/.test(response.body) ? true : "no fetch handler"
 );

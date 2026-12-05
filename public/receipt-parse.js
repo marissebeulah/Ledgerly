@@ -4,8 +4,9 @@
  *
  * This file has no DOM dependencies so it can be exercised from Node during
  * development. It accepts the raw text returned by OCR (or text pasted from
- * the clipboard) and returns the fields Ledgerly needs to record a cash-in:
- * amount sent, service fee, reference, recipient, mobile, and date.
+ * the clipboard) and returns the fields Ledgerly needs to record a cash-in or
+ * a load: amount sent, the wallet's fee, reference, recipient, mobile, date,
+ * and for a load receipt the product bought ("NEW SAYA ALL 99").
  */
 (function (root, factory) {
   const api = factory();
@@ -190,6 +191,9 @@
       const glued = raw.match(/^(.*\d)(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/i);
       const token = glued ? glued[1] : raw;
       if (!/^[A-Za-z0-9]+$/.test(token) || MONTHS.test(token)) break;
+      // A lone character after the reference is the copy icon printed beside
+      // it (GCash's GLoad receipt: "249577224 0"); no wallet groups one digit.
+      if (started && token.length === 1) break;
       if (/\d/.test(token)) {
         // A letter prefix such as "ITR" or "GT" stays as printed; a lone
         // leading O, I or l is a misread digit.
@@ -320,12 +324,12 @@
   // comes out of OCR as a stray letter or a bracketed scrap.
   function stripAvatar(value) {
     let words = String(value || "").trim().split(/\s+/);
-    while (words.length > 1 && /^(?:\(\w{0,3}[):]?|\w{0,3}\)|[a-z0-9]|[@©®°•·*«»]+|[A-Za-z]?[«»©®@])$/.test(words[0])) words = words.slice(1);
+    while (words.length > 1 && /^(?:\(\w{0,3}[):]?|\w{0,3}\)|[{[|]\w{0,2}[}\]]?|[a-z0-9]|[@©®°•·*«»]+|[A-Za-z]?[«»©®@])$/.test(words[0])) words = words.slice(1);
     return words.join(" ");
   }
 
   function pickRecipient(lines) {
-    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|sent money|sent via|transfer successful|transferred|transfer|successful|success|completed|payment|instant|adjustment|description|processing|realtime|reference|ref|trace|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|from|recipient|source|destination|my wallet|download|share|more actions|express send|by going digital)\b/i;
+    const skip = /^(gcash|maya|gotyme|go tyme|maribank|mari bank|seabank|send money|sent money|sent via|transfer successful|transferred|transfer|successful|success|completed|payment|instant|adjustment|description|processing|realtime|reference|ref|trace|date|time|amount|fee|total|status|transaction|receipt|you sent|sent to|send to|to|from|recipient|source|destination|my wallet|download|share|more actions|express send|by going digital|paid via|schedule|autoload|buy load|gload|load)\b/i;
     // A name is letters, spaces, dots, apostrophes and hyphens, two to five words.
     const isName = value => Boolean(value) &&
       /^[A-Za-zÀ-ÿÑñ][A-Za-zÀ-ÿÑñ .'\-]*$/.test(value.trim()) &&
@@ -346,6 +350,18 @@
     // A receipt that masks the name never shows the real one: any unlabelled
     // name on it is a saved nickname ("My Chip") or a label.
     if (lines.some(looksMasked)) return "";
+    // A name printed in front of the recipient's number on the same line
+    // (GCash's GLoad receipt: the contact's name, then "+63 907 …"). OCR can
+    // drop the space between the words: "EdithaYecyec".
+    const mobileAtEnd = /^(.*?)\s*(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}\s*$/;
+    for (const line of lines) {
+      const match = line.match(mobileAtEnd);
+      if (!match || !match[1]) continue;
+      const value = stripAvatar(match[1]).replace(/([a-zà-ÿñ])([A-ZÑ])/g, "$1 $2").trim();
+      if (isName(value) && value.split(/\s+/).length >= 2 && !/\b(via|send|sent|transfer|successful)\b/i.test(value)) {
+        return value;
+      }
+    }
     // A name printed just above the recipient's number, with no label, unless
     // a masked name sits just above it (then it is a saved nickname).
     const bareMobile = /^(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}$/;
@@ -395,6 +411,27 @@
     return line ? line.match(DATE_PATTERN)[1].trim() : "";
   }
 
+  // The product on a load receipt ("NEW SAYA ALL 99", "GOSURF50", "Regular
+  // Load 100"), printed above the number it was loaded to. Read only when the
+  // receipt is for load.
+  function pickProduct(lines) {
+    if (!lines.some(line => /\b(g\s?load|buy load|autoload|load)\b/i.test(line))) return "";
+    const mobile = /(?:\+?63|0)\s*9\d{2}[\s.-]?\d{3}[\s.-]?\d{4}/;
+    let end = lines.findIndex(line => mobile.test(line));
+    if (end < 0) end = lines.findIndex(line => /^amount\b/i.test(line));
+    if (end < 0) return "";
+    for (let index = end - 1; index >= Math.max(0, end - 6); index--) {
+      // Icons beside the name come out as stray symbols ("NEW SAYA ALL 99 ®").
+      const value = lines[index].replace(/[^A-Za-z0-9 +&./-]+/g, " ").replace(/\s+/g, " ").trim();
+      const letters = value.replace(/[^A-Za-z]/g, "");
+      if (letters.length < 4 || /^(g\s?load|gcash|maya|paid via|buy load)\b/i.test(value)) continue;
+      if (/\d{1,2}:\d{2}/.test(value)) continue;
+      const upper = letters.replace(/[^A-Z]/g, "").length / letters.length;
+      if (upper >= 0.8 || (/\bload\b/i.test(value) && /\d/.test(value))) return value;
+    }
+    return "";
+  }
+
   function pickStatus(lines) {
     const text = lines.join(" ").toLowerCase();
     if (/\b(pending|processing|failed|declined|cancelled|canceled)\b/.test(text)) return "pending";
@@ -424,6 +461,7 @@
       mobile: pickMobile(lines, options.ownNumbers || []),
       date: pickDate(lines),
       status: pickStatus(lines),
+      product: pickProduct(lines),
       raw
     };
   }
@@ -471,6 +509,7 @@
       mobile: vote("mobile", ""),
       date: vote("date", ""),
       status: vote("status", ""),
+      product: vote("product", ""),
       raw: ordered.length ? ordered[0].raw : "",
       confidence: ordered.length ? ordered[0].confidence : 0,
       reads: ordered.length,
