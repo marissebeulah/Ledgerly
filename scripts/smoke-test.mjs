@@ -115,6 +115,31 @@ await expect("Load tab is in the app shell", "/", {}, response =>
   response.body.includes('data-view="load"') ? true : "Load tab is missing"
 );
 
+for (const [name, path, title] of [
+  ["Terms of Service page serves", "/terms", "Terms of Service"],
+  ["Privacy Policy page serves", "/privacy", "Privacy Policy"]
+]) {
+  await expect(name, path, {}, response => {
+    if (response.status >= 300 && response.status < 400) return `redirects to ${response.headers.get("location")}`;
+    return response.status === 200 && response.body.includes(title) ? true : `HTTP ${response.status}, no "${title}"`;
+  });
+}
+
+await expect("public plan prices serve", "/api/public/plans", {}, response => {
+  try {
+    const data = JSON.parse(response.body);
+    return Array.isArray(data.plans) && data.plans.length && data.trialDays > 0 ? true : "plans missing";
+  } catch {
+    return "not JSON";
+  }
+});
+
+await expect("plan, forgot-password and admin screens are in the bundle", "/app.js", {}, response =>
+  ["function openPlans", "function showForgotPassword", "function openAdmin", "paintSubscriptionBanner"].every(part => response.body.includes(part))
+    ? true
+    : "a 2.16 screen is missing"
+);
+
 await expect("service worker serves", "/service-worker.js", {}, response =>
   response.status === 200 && /addEventListener\(\s*["']fetch["']/.test(response.body) ? true : "no fetch handler"
 );
@@ -245,7 +270,12 @@ for (const [name, path, method] of [
   ["anonymous void is rejected", "/api/transactions/INP-00000000-000000000/void", "POST"],
   ["anonymous ledger read is rejected", "/api/transactions?from=2026-01-01&to=2026-01-01", "GET"],
   ["anonymous wallet list is rejected", "/api/wallets", "GET"],
-  ["anonymous wallet on/off is rejected", "/api/wallet/enabled", "POST"]
+  ["anonymous wallet on/off is rejected", "/api/wallet/enabled", "POST"],
+  ["anonymous plan read is rejected", "/api/subscription", "GET"],
+  ["anonymous admin store list is rejected", "/api/admin/stores", "GET"],
+  ["anonymous admin payment is rejected", "/api/admin/stores/1/payments", "POST"],
+  ["anonymous admin restore is rejected", "/api/admin/stores/1/restore", "POST"],
+  ["anonymous admin delete is rejected", "/api/admin/stores/1/delete", "POST"]
 ]) {
   await expect(name, path, method === "POST"
     ? { method, headers: { "content-type": "application/json" }, body: "{}" }

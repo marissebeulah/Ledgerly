@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.15.0";
+const APP_VERSION = "2.16.0";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -820,6 +820,7 @@ function paintDashboard(data) {
       : '<div class="demo-login">No transactions yet.</div>';
   }
   paintShiftCard(data.shift || null);
+  paintSubscriptionBanner(data.subscription);
 }
 
 async function loadAccountDashboard() {
@@ -2385,6 +2386,7 @@ async function recordTransaction(draft) {
   }
   if (isOfflineResponse(response)) throw offlineError();
   const data = await response.json();
+  if (response.status === 402) loadAccountDashboard();
   if (!response.ok) throw new Error(data.error || "Transaction failed.");
   return data;
 }
@@ -3300,6 +3302,7 @@ function loginView() {
       <div class="field"><label for="loginPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="loginPassword" type="password" autocomplete="current-password" required></div></div>
       <p class="login-error" id="loginError"></p>
       <button class="button primary" type="submit" id="loginButton">${icon("login")} Sign in</button>
+      <button class="text-button auth-switch" type="button" id="forgotPasswordButton">Forgot password?</button>
       <button class="text-button auth-switch" type="button" id="createAccountButton">Create a new account</button>
     </form>
     <div id="installCardSlot" data-where="login">${installCardHtml("login")}</div>
@@ -3338,6 +3341,8 @@ function showLogin() {
     }
   };
   document.getElementById("createAccountButton").addEventListener("click", showRegistration);
+  document.getElementById("forgotPasswordButton").addEventListener("click", () =>
+    showForgotPassword(document.getElementById("loginEmail").value.trim()));
   wireInstallCard();
 }
 
@@ -3389,6 +3394,7 @@ function showRegistration() {
       <div class="field"><label for="registerPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. Passwords cannot be viewed later.</small></div>
       <div class="field"><label for="registerConfirmPassword">Confirm password</label><div class="input-wrap">${icon("lock")}<input id="registerConfirmPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
       <div class="field"><label for="registerInvite">Store invite code (cashiers only)</label><div class="input-wrap">${icon("manage_accounts")}<input id="registerInvite" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX"></div><small>Joining a store? Enter the code from the store owner. Leave it empty to start your own store.</small></div>
+      <p class="auth-help legal-links">By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
       <p class="login-error" id="registerError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="registerButton">${icon("qr_code_2")} Continue to authenticator setup</button>
       <button class="text-button auth-switch" type="button" id="backToLogin">Already have an account? Sign in</button>
@@ -3421,7 +3427,7 @@ function showRegistration() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start account registration.");
       state.pendingSignupEmail = document.getElementById("registerEmail").value.trim().toLowerCase();
-      showTotpEnrollment(data.secret, data.otpauthUri, data.recoveryCodes);
+      showTotpEnrollment(data.secret, data.otpauthUri, data.recoveryCodes, { emailRequired: Boolean(data.emailVerificationRequired) });
     } catch (registrationError) {
       error.textContent = registrationError.message;
     } finally {
@@ -3430,7 +3436,7 @@ function showRegistration() {
   });
 }
 
-function showTotpEnrollment(secret, uri, recoveryCodes) {
+function showTotpEnrollment(secret, uri, recoveryCodes, { emailRequired = false } = {}) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
     <div class="login-brand"><div class="brand-mark">L</div><h1>Set up your code</h1></div>
@@ -3439,6 +3445,7 @@ function showTotpEnrollment(secret, uri, recoveryCodes) {
       <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
       <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong id="totpSecret">${escapeHtml(secret)}</strong></div>
       ${recoveryCodes && recoveryCodes.length ? `<div class="recovery-panel"><strong>Backup recovery codes</strong><p>Save these somewhere private. Each one signs you in once if you lose your authenticator app.</p><ul class="recovery-codes">${recoveryCodes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>` : ""}
+      ${emailRequired ? `<div class="field"><label for="enrollmentEmailCode">Code from your email</label><div class="input-wrap">${icon("mail")}<input id="enrollmentEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" required></div><small>Ledgerly sent an 8-digit code to <b>${escapeHtml(state.pendingSignupEmail)}</b>. Not there? Check spam, or <button class="text-button" type="button" id="resendEmailCode">send a new code</button>.</small></div>` : ""}
       <div class="field"><label for="enrollmentCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="enrollmentCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
       <p class="login-error" id="enrollmentError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="enrollmentButton">${icon("verified_user")} Verify and create account</button>
@@ -3459,6 +3466,22 @@ function showTotpEnrollment(secret, uri, recoveryCodes) {
     }
   }
   document.getElementById("restartRegistration").addEventListener("click", showRegistration);
+  document.getElementById("resendEmailCode")?.addEventListener("click", async () => {
+    const error = document.getElementById("enrollmentError");
+    try {
+      const response = await fetch("/api/auth/register/resend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: state.pendingSignupEmail })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not send a new code.");
+      error.textContent = "";
+      showToast("New code sent. Use the latest email.");
+    } catch (resendError) {
+      error.textContent = resendError.message;
+    }
+  });
   document.getElementById("enrollmentForm").addEventListener("submit", async event => {
     event.preventDefault();
     const button = document.getElementById("enrollmentButton");
@@ -3471,7 +3494,8 @@ function showTotpEnrollment(secret, uri, recoveryCodes) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           email: state.pendingSignupEmail,
-          code: document.getElementById("enrollmentCode").value
+          code: document.getElementById("enrollmentCode").value,
+          emailCode: document.getElementById("enrollmentEmailCode")?.value || ""
         })
       });
       const data = await response.json();
@@ -3869,7 +3893,9 @@ async function openAccountCenter() {
     </div>
     <div id="recoveryCodesPanel"></div>
     <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
-    <p class="auth-help app-version">Ledgerly ${APP_VERSION} · Cloudflare Workers</p>
+    <button class="button" style="width:100%;margin-top:12px" id="plansFromCenter">${icon("payments")} Plan & billing</button>
+    ${state.user?.isAdmin ? `<button class="button" style="width:100%;margin-top:8px" id="adminFromCenter">${icon("hub")} Ledgerly admin</button>` : ""}
+    <p class="auth-help app-version legal-links">Ledgerly ${APP_VERSION} · <a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></p>
     <div class="section-title" style="margin:14px 0 8px"><h3>Wallets</h3>${isOwner() ? '<button class="text-button" id="editWalletFromCenter">Manage ›</button>' : ""}</div>
     <div class="wallet-list">${walletRow}</div>
     ${isOwner() ? `<button class="button" style="width:100%;margin-top:14px" id="teamFromCenter">${icon("manage_accounts")} Team & cashiers</button>` : ""}
@@ -3884,6 +3910,8 @@ async function openAccountCenter() {
   bottomSheet.querySelector("#editWalletFromCenter")?.addEventListener("click", openWalletManager);
   bottomSheet.querySelector("#teamFromCenter")?.addEventListener("click", openTeam);
   bottomSheet.querySelector("#shiftsFromCenter").addEventListener("click", openShiftHistory);
+  bottomSheet.querySelector("#plansFromCenter").addEventListener("click", openPlans);
+  bottomSheet.querySelector("#adminFromCenter")?.addEventListener("click", () => openAdmin());
   bottomSheet.querySelector("#recoveryCodesButton").addEventListener("click", async () => {
     const panel = document.getElementById("recoveryCodesPanel");
     try {
@@ -3997,6 +4025,506 @@ function openPasswordChange() {
       showToast("Password updated. Other sessions were signed out.");
     } catch (passwordError) {
       error.textContent = passwordError.message || "Could not update password.";
+    }
+  });
+}
+
+/* ---------- forgot password ---------- */
+
+function showForgotPassword(prefill = "") {
+  document.querySelector(".app-shell").classList.add("signed-out");
+  app.innerHTML = `<div class="login-page view-enter">
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Reset password</h1></div>
+    <form class="login-card card" id="forgotForm">
+      <p class="auth-help">Enter the email you sign in with. Ledgerly emails you a code to set a new password. You will still need your authenticator app to sign in.</p>
+      <div class="field"><label for="forgotEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="forgotEmail" type="email" autocomplete="username" required value="${escapeHtml(prefill)}"></div></div>
+      <p class="login-error" id="forgotError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="forgotButton">${icon("mail")} Email me a code</button>
+      <button class="text-button auth-switch" type="button" id="forgotBack">Back to sign in</button>
+    </form>
+  </div>`;
+  document.getElementById("forgotBack").addEventListener("click", showLogin);
+  document.getElementById("forgotForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = document.getElementById("forgotButton");
+    const error = document.getElementById("forgotError");
+    const email = document.getElementById("forgotEmail").value.trim().toLowerCase();
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      await requestPasswordCode(email);
+      showResetPassword(email);
+    } catch (forgotError) {
+      error.textContent = forgotError.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function requestPasswordCode(email) {
+  const response = await fetch("/api/auth/password/forgot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email })
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Could not send a reset code.");
+}
+
+function showResetPassword(email) {
+  document.querySelector(".app-shell").classList.add("signed-out");
+  app.innerHTML = `<div class="login-page view-enter">
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Set a new password</h1></div>
+    <form class="login-card card" id="resetForm">
+      <p class="auth-help">If <strong>${escapeHtml(email)}</strong> has a Ledgerly account, a code is on its way. It works for 15 minutes; check spam if you do not see it.</p>
+      <div class="field"><label for="resetCode">Code from your email</label><div class="input-wrap">${icon("password")}<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" required></div></div>
+      <div class="field"><label for="resetNewPassword">New password</label><div class="input-wrap">${icon("lock_reset")}<input id="resetNewPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. Every device signed in to this account is signed out.</small></div>
+      <div class="field"><label for="resetConfirmPassword">Confirm new password</label><div class="input-wrap">${icon("lock")}<input id="resetConfirmPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
+      <p class="login-error" id="resetError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="resetButton">${icon("verified_user")} Set new password</button>
+      <button class="text-button auth-switch" type="button" id="resetResend">Send a new code</button>
+      <button class="text-button auth-switch" type="button" id="resetBack">Back to sign in</button>
+    </form>
+  </div>`;
+  document.getElementById("resetBack").addEventListener("click", showLogin);
+  document.getElementById("resetResend").addEventListener("click", async () => {
+    const error = document.getElementById("resetError");
+    try {
+      await requestPasswordCode(email);
+      error.textContent = "";
+      showToast("New code sent. Use the latest email.");
+    } catch (resendError) {
+      error.textContent = resendError.message;
+    }
+  });
+  document.getElementById("resetForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = document.getElementById("resetButton");
+    const error = document.getElementById("resetError");
+    const newPassword = document.getElementById("resetNewPassword").value;
+    if (newPassword !== document.getElementById("resetConfirmPassword").value) {
+      error.textContent = "Passwords do not match.";
+      return;
+    }
+    button.disabled = true;
+    error.textContent = "";
+    try {
+      const response = await fetch("/api/auth/password/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code: document.getElementById("resetCode").value, newPassword })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not set the new password.");
+      showLogin();
+      document.getElementById("loginEmail").value = email;
+      showToast("Password changed. Sign in with it and your authenticator code.");
+    } catch (resetError) {
+      error.textContent = resetError.message;
+      button.disabled = false;
+    }
+  });
+}
+
+/* ---------- plan and billing ---------- */
+
+function shortDate(value) {
+  const date = parseUtc(value);
+  return date ? formatReportDate(storeDate(date)) : "";
+}
+
+function planName(plan) {
+  return { trial: "Free trial", comp: "Free access", monthly: "Monthly", annual: "Annual", lifetime: "Lifetime" }[plan] || plan;
+}
+
+function planStatusText(sub) {
+  if (!sub) return "";
+  if (sub.status === "suspended") return `Suspended${sub.suspendedReason ? `: ${sub.suspendedReason}` : ""}. Read-only.`;
+  if (sub.plan === "comp") return "Free access, with no end date.";
+  if (sub.plan === "lifetime") return "Paid once. No renewals.";
+  if (sub.status === "trial") return `${sub.daysLeft} day${sub.daysLeft === 1 ? "" : "s"} left · ends ${shortDate(sub.endsAt)}`;
+  if (sub.status === "active") return `Paid until ${shortDate(sub.endsAt)}`;
+  if (sub.status === "grace") return `Ended ${shortDate(sub.endsAt)}. Recording stops ${shortDate(sub.recordingEndsAt)}.`;
+  return `Ended ${shortDate(sub.endsAt)}. Read-only until a plan is paid.`;
+}
+
+function planBadge(sub, suffix = "") {
+  const look = { trial: ["open", "Trial"], active: ["even", "Active"], grace: ["over", "Grace"], expired: ["short", "Ended"], suspended: ["short", "Suspended"] };
+  const [className, label] = look[sub?.status] || ["", sub?.status || ""];
+  return `<span class="shift-badge ${className}">${escapeHtml(label + suffix)}</span>`;
+}
+
+function subscriptionBannerHtml(sub) {
+  if (!sub) return "";
+  const owner = isOwner();
+  const banner = (attention, title, text) => `<section class="queue-banner plan-banner${attention ? " attention" : ""}" data-plan-banner>
+      <div class="queue-banner-icon">${icon(attention ? "warning" : "verified_user")}</div>
+      <div class="queue-banner-copy"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(text)}</span></div>
+      <button class="text-button" type="button" data-open-plans>${owner ? "Plans ›" : "Details ›"}</button>
+    </section>`;
+  const askOwner = owner ? "" : " Ask the store owner to renew.";
+  if (sub.status === "suspended") {
+    return banner(true, "Store suspended", `${sub.suspendedReason ? `${sub.suspendedReason}. ` : ""}Ledgerly is read-only. Contact Ledgerly support.`);
+  }
+  if (sub.status === "expired") {
+    return banner(true, sub.plan === "trial" ? "Free trial ended" : `${sub.planName} plan ended`,
+      `Read-only: records can be viewed and exported, not added.${owner ? " Pay for a plan to keep recording." : askOwner}`);
+  }
+  if (sub.status === "grace") {
+    return banner(true, `${sub.planName} plan ended ${shortDate(sub.endsAt)}`,
+      `Recording stops ${shortDate(sub.recordingEndsAt)}.${owner ? " Pay now to keep recording." : askOwner}`);
+  }
+  if (sub.status === "trial") {
+    return banner(false, `Free trial · ${sub.daysLeft} day${sub.daysLeft === 1 ? "" : "s"} left`,
+      `Ends ${shortDate(sub.endsAt)}.${owner ? " Paying early keeps the trial days." : ""}`);
+  }
+  if (sub.status === "active" && sub.daysLeft !== null && sub.daysLeft <= 7) {
+    return banner(false, `${sub.planName} plan ends ${shortDate(sub.endsAt)}`, owner ? "Renew before then to keep recording." : "The store owner can renew it.");
+  }
+  return "";
+}
+
+function paintSubscriptionBanner(sub) {
+  const page = app.querySelector(":scope > .page");
+  if (!page) return;
+  page.querySelector(":scope > [data-plan-banner]")?.remove();
+  const html = subscriptionBannerHtml(sub);
+  if (!html) return;
+  page.insertAdjacentHTML("afterbegin", html);
+  page.querySelector(":scope > [data-plan-banner] [data-open-plans]")?.addEventListener("click", openPlans);
+}
+
+function planPeriod(plan) {
+  if (plan.months === 1) return "per month";
+  if (plan.months === 12) return "per year";
+  if (plan.months) return `per ${plan.months} months`;
+  return "one payment";
+}
+
+async function openPlans() {
+  openModal(`
+    <div class="sheet-header"><div><h3>Plan & billing</h3><span class="eyebrow">Ledgerly subscription</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div id="plansBody"><div class="demo-login">Loading your plan…</div></div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  const body = bottomSheet.querySelector("#plansBody");
+  try {
+    const response = await fetch("/api/subscription");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not load your plan.");
+    const sub = data.subscription;
+    const payments = data.payments || [];
+    body.innerHTML = `
+      <div class="plan-status${sub.readOnly ? " attention" : ""}">
+        <div><strong>${escapeHtml(sub.planName)}</strong> ${planBadge(sub)}</div>
+        <span>${escapeHtml(planStatusText(sub))}</span>
+      </div>
+      <div class="plan-list">${(data.plans || []).map(plan => `
+        <article class="plan-card${sub.plan === plan.id ? " current" : ""}">
+          <strong>${escapeHtml(plan.name)}</strong>
+          <span class="plan-price">${peso(plan.price)}</span>
+          <span class="plan-period">${planPeriod(plan)}</span>
+        </article>`).join("")}</div>
+      <p class="auth-help">One plan covers one store and all its cashiers, with free tech support and fixes. New stores get a ${data.trialDays}-day free trial. A paid plan keeps recording for ${data.graceDays} days after it ends while your payment arrives; after that Ledgerly is read-only until it is paid, and your records stay.</p>
+      ${isOwner() ? `
+        <div class="section-title" style="margin:14px 0 8px"><h3>How to pay</h3></div>
+        <div class="pay-instructions">${escapeHtml(data.paymentInstructions || "Payment details are not set up yet. Contact Ledgerly support.")}</div>
+        <p class="auth-help" style="margin-top:8px">Put your sign-in email (${escapeHtml(state.user?.email || "")}) in the payment note. Your plan is updated once the payment is confirmed; paying early never loses days.</p>`
+        : `<p class="auth-help" style="margin-top:8px">Only the store owner can pay for the plan.</p>`}
+      ${data.supportContact ? `<p class="auth-help" style="margin-top:8px">Support: <strong>${escapeHtml(data.supportContact)}</strong></p>` : ""}
+      ${payments.length ? `
+        <div class="section-title" style="margin:14px 0 8px"><h3>Payments</h3></div>
+        ${payments.map(payment => `<article class="team-row">
+          <div class="team-row-main"><strong>${escapeHtml(planName(payment.plan))} · ${peso(payment.amount_cents / 100)}</strong>
+          <span>${escapeHtml(shortDate(payment.created_at))}${payment.access_until ? ` · paid until ${escapeHtml(shortDate(payment.access_until))}` : ""}${payment.reference ? ` · ref ${escapeHtml(payment.reference)}` : ""}</span></div>
+        </article>`).join("")}` : ""}
+      <p class="auth-help legal-links" style="margin-top:12px"><a href="/terms" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
+    `;
+  } catch (error) {
+    body.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+/* ---------- Ledgerly admin (the person who runs Ledgerly) ---------- */
+
+async function adminRequest(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (HTTP ${response.status}).`);
+  return data;
+}
+
+function openAdmin(query = "") {
+  openModal(`
+    <div class="sheet-header"><div><h3>Ledgerly admin</h3><span class="eyebrow">Every store on Ledgerly</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div class="input-wrap" style="margin-bottom:10px">${icon("search")}<input id="adminSearch" autocomplete="off" placeholder="Search store, owner or email" value="${escapeHtml(query)}"></div>
+    <div class="admin-summary" id="adminSummary"></div>
+    <div id="adminStores"><div class="demo-login">Loading stores…</div></div>
+    <button class="button" type="button" style="width:100%;margin-top:12px" id="adminSettingsButton">${icon("payments")} Payment details & support contact</button>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#adminSettingsButton").addEventListener("click", openAdminSettings);
+  const search = bottomSheet.querySelector("#adminSearch");
+  let timer = null;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => loadAdminStores(search.value.trim()), 300);
+  });
+  loadAdminStores(query);
+}
+
+async function loadAdminStores(query) {
+  const list = bottomSheet.querySelector("#adminStores");
+  const summary = bottomSheet.querySelector("#adminSummary");
+  if (!list) return;
+  try {
+    const data = await adminRequest(`/api/admin/stores?q=${encodeURIComponent(query)}`);
+    const stores = data.stores || [];
+    if (!list.isConnected) return;
+    const counts = {};
+    stores.forEach(store => { counts[store.subscription.status] = (counts[store.subscription.status] || 0) + 1; });
+    summary.innerHTML = Object.entries(counts).map(([status, count]) => planBadge({ status }, ` · ${count}`)).join("");
+    list.innerHTML = stores.length ? stores.map(store => `
+      <button class="admin-store-row" type="button" data-store-id="${store.id}">
+        <div class="admin-store-main">
+          <strong>${escapeHtml(store.name)} <span class="eyebrow">#${store.id}</span></strong>
+          <span>${escapeHtml(store.ownerEmail || "No owner")}</span>
+          <span>${escapeHtml(store.subscription.planName)} · ${escapeHtml(planStatusText(store.subscription))} · ${store.transactions} record${store.transactions === 1 ? "" : "s"}</span>
+        </div>
+        ${planBadge(store.subscription)}
+      </button>`).join("") : '<div class="demo-login">No stores match.</div>';
+    list.querySelectorAll("[data-store-id]").forEach(button =>
+      button.addEventListener("click", () => openAdminStore(Number(button.dataset.storeId), query)));
+  } catch (error) {
+    list.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function openAdminStore(id, query = "") {
+  openModal(`
+    <div class="sheet-header"><div><h3>Store #${id}</h3><span class="eyebrow">Ledgerly admin</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <button class="text-button" type="button" id="adminBack" style="margin-bottom:8px">‹ All stores</button>
+    <div id="adminStoreBody"><div class="demo-login">Loading store…</div></div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#adminBack").addEventListener("click", () => openAdmin(query));
+  const body = bottomSheet.querySelector("#adminStoreBody");
+  let data;
+  try {
+    data = await adminRequest(`/api/admin/stores/${id}`);
+  } catch (error) {
+    body.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  const { store, payments = [], plans = [] } = data;
+  const sub = store.subscription;
+  const canExtend = ["trial", "monthly", "annual"].includes(sub.plan);
+  const ownStore = store.id === state.user?.storeId;
+  body.innerHTML = `
+    <div class="plan-status${sub.readOnly ? " attention" : ""}">
+      <div><strong>${escapeHtml(store.name)}</strong> ${planBadge(sub)}</div>
+      <span>${escapeHtml(sub.planName)} · ${escapeHtml(planStatusText(sub))}</span>
+    </div>
+    <div class="admin-facts">
+      <div><span>Owner</span>${escapeHtml(store.ownerName || "—")}</div>
+      <div><span>Email</span>${escapeHtml(store.ownerEmail || "—")}${store.ownerEmailVerified ? "" : " (not confirmed)"}</div>
+      <div><span>People</span>${store.members}</div>
+      <div><span>Records</span>${store.transactions}</div>
+      <div><span>Last record</span>${store.lastActivity ? escapeHtml(shortDate(store.lastActivity)) : "None yet"}</div>
+      <div><span>Joined</span>${escapeHtml(shortDate(store.createdAt))}</div>
+    </div>
+
+    <div class="section-title" style="margin:16px 0 8px"><h3>Record a payment</h3></div>
+    ${sub.plan === "lifetime" ? '<p class="auth-help">This store has Lifetime. No payments are needed.</p>' : `
+    <form id="adminPaymentForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
+      <div class="field"><label for="adminPayPlan">Plan</label><div class="input-wrap"><select id="adminPayPlan">${plans.map(plan =>
+        `<option value="${plan.id}" data-price="${plan.price}">${escapeHtml(plan.name)} · ${peso(plan.price)}</option>`).join("")}</select></div></div>
+      <div class="field"><label for="adminPayAmount">Amount received</label><div class="input-wrap"><span class="currency">PHP</span><input id="adminPayAmount" inputmode="decimal" value="${plans[0] ? plans[0].price.toFixed(2) : ""}"></div></div>
+      <div class="field"><label for="adminPayMethod">Paid by</label><div class="input-wrap"><input id="adminPayMethod" maxlength="40" placeholder="GCash, Maya, bank, cash…"></div></div>
+      <div class="field"><label for="adminPayReference">Payment reference</label><div class="input-wrap">${icon("tag")}<input id="adminPayReference" maxlength="80" placeholder="From their receipt"></div></div>
+      <div class="field"><label for="adminPayNote">Note (optional)</label><div class="input-wrap"><input id="adminPayNote" maxlength="200"></div></div>
+      <button class="button primary" type="submit">${icon("check_circle")} Record payment</button>
+    </form>`}
+
+    <div class="section-title" style="margin:16px 0 8px"><h3>Access</h3></div>
+    <div class="admin-actions">
+      ${canExtend ? `<div class="input-wrap" style="height:44px"><input id="adminExtendDays" inputmode="numeric" value="7" aria-label="Days to add"><span class="currency">days</span></div>
+      <button class="button" type="button" id="adminExtend">${icon("calendar_today")} Add days</button>` : ""}
+      ${sub.plan !== "comp" ? `<button class="button" type="button" id="adminComp">${icon("verified_user")} Free access</button>` : ""}
+      <button class="button" type="button" id="adminTrial">${icon("pending")} New 7-day trial</button>
+      ${ownStore ? "" : sub.status === "suspended"
+        ? `<button class="button" type="button" id="adminUnsuspend">${icon("check")} Lift suspension</button>`
+        : `<button class="button" type="button" id="adminSuspend">${icon("warning")} Suspend</button>`}
+    </div>
+
+    ${payments.length ? `<div class="section-title" style="margin:16px 0 8px"><h3>Payments</h3></div>
+      ${payments.map(payment => `<article class="team-row"><div class="team-row-main">
+        <strong>${escapeHtml(planName(payment.plan))} · ${peso(payment.amount_cents / 100)}${payment.method ? ` · ${escapeHtml(payment.method)}` : ""}</strong>
+        <span>${escapeHtml(shortDate(payment.created_at))}${payment.access_until ? ` · until ${escapeHtml(shortDate(payment.access_until))}` : ""}${payment.reference ? ` · ref ${escapeHtml(payment.reference)}` : ""}${payment.recorded_by ? ` · by ${escapeHtml(payment.recorded_by)}` : ""}</span>
+        ${payment.note ? `<span>${escapeHtml(payment.note)}</span>` : ""}
+      </div></article>`).join("")}` : ""}
+
+    <div class="section-title" style="margin:16px 0 8px"><h3>Data</h3></div>
+    <div class="admin-actions">
+      <a class="button" href="/api/admin/stores/${store.id}/export" download>${icon("download")} Download data</a>
+      <button class="button" type="button" id="adminRestore">${icon("sync")} Restore…</button>
+      ${ownStore ? "" : `<button class="button danger" type="button" id="adminDelete" style="grid-column:1/-1">${icon("delete")} Delete store and its people…</button>`}
+    </div>
+    <p class="login-error" id="adminStoreError" aria-live="polite"></p>
+  `;
+  const error = body.querySelector("#adminStoreError");
+  const act = async (path, payload, message) => {
+    error.textContent = "";
+    try {
+      await adminRequest(path, payload);
+      showToast(message);
+      openAdminStore(id, query);
+    } catch (actionError) {
+      error.textContent = actionError.message;
+    }
+  };
+  const planSelect = body.querySelector("#adminPayPlan");
+  planSelect?.addEventListener("change", () => {
+    body.querySelector("#adminPayAmount").value = Number(planSelect.selectedOptions[0].dataset.price).toFixed(2);
+  });
+  body.querySelector("#adminPaymentForm")?.addEventListener("submit", event => {
+    event.preventDefault();
+    const plan = planSelect.value;
+    const amount = body.querySelector("#adminPayAmount").value.replace(/[^\d.]/g, "");
+    if (!window.confirm(`Record ${peso(amount || 0)} for the ${planName(plan)} plan of ${store.name}?`)) return;
+    act(`/api/admin/stores/${id}/payments`, {
+      plan,
+      amount,
+      method: body.querySelector("#adminPayMethod").value,
+      reference: body.querySelector("#adminPayReference").value,
+      note: body.querySelector("#adminPayNote").value
+    }, "Payment recorded");
+  });
+  body.querySelector("#adminExtend")?.addEventListener("click", () =>
+    act(`/api/admin/stores/${id}/extend`, { days: Number(body.querySelector("#adminExtendDays").value) }, "Days added"));
+  body.querySelector("#adminComp")?.addEventListener("click", () => {
+    if (window.confirm(`Give ${store.name} free access with no end date?`)) act(`/api/admin/stores/${id}/plan`, { plan: "comp" }, "Free access given");
+  });
+  body.querySelector("#adminTrial")?.addEventListener("click", () => {
+    if (window.confirm(`Start a new 7-day trial for ${store.name}? Any paid time left is replaced.`)) act(`/api/admin/stores/${id}/plan`, { plan: "trial" }, "Trial started");
+  });
+  body.querySelector("#adminSuspend")?.addEventListener("click", () => {
+    const reason = window.prompt(`Suspend ${store.name}? It becomes read-only. Reason shown to the store (optional):`, "");
+    if (reason !== null) act(`/api/admin/stores/${id}/suspend`, { suspended: true, reason }, "Store suspended");
+  });
+  body.querySelector("#adminUnsuspend")?.addEventListener("click", () =>
+    act(`/api/admin/stores/${id}/suspend`, { suspended: false }, "Suspension lifted"));
+  body.querySelector("#adminRestore").addEventListener("click", () => openAdminRestore(store, query));
+  body.querySelector("#adminDelete")?.addEventListener("click", async () => {
+    const typed = window.prompt(`This deletes ${store.name}, its ${store.members} account(s), wallets, shifts and ${store.transactions} record(s). It cannot be undone here (nightly backups keep a copy for up to 6 months). Download the data first if they want it.\n\nType the store name to delete it:`);
+    if (typed === null) return;
+    try {
+      await adminRequest(`/api/admin/stores/${id}/delete`, { confirm: typed });
+      showToast("Store deleted");
+      openAdmin(query);
+    } catch (deleteError) {
+      error.textContent = deleteError.message;
+    }
+  });
+}
+
+async function openAdminRestore(store, query) {
+  openModal(`
+    <div class="sheet-header"><div><h3>Restore ${escapeHtml(store.name)}</h3><span class="eyebrow">Only this store changes</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <button class="text-button" type="button" id="restoreBack" style="margin-bottom:8px">‹ Back to the store</button>
+    <p class="auth-help" style="margin-top:0">Puts this store’s records and wallet balances back as they were at that point. Records made since then are replaced. Its people, plan and payments do not change. The current records are saved as a snapshot first, so a restore can be undone.</p>
+    <div id="restoreBody"><div class="demo-login">Loading restore points…</div></div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#restoreBack").addEventListener("click", () => openAdminStore(store.id, query));
+  const body = bottomSheet.querySelector("#restoreBody");
+  let data;
+  try {
+    data = await adminRequest(`/api/admin/stores/${store.id}/restore-points`);
+  } catch (error) {
+    body.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  const backups = data.backups || [];
+  const snapshots = data.snapshots || [];
+  body.innerHTML = `
+    <div class="section-title" style="margin:8px 0"><h3>Nightly backups</h3></div>
+    ${backups.length ? backups.map(backup => `<article class="team-row">
+      <div class="team-row-main"><strong>${escapeHtml(formatReportDate(backup.day))}</strong><span>Taken ${escapeHtml(formatStoreTime(backup.created_at))}</span></div>
+      <button class="text-button" type="button" data-restore-backup="${escapeHtml(backup.day)}">Restore</button>
+    </article>`).join("") : '<div class="demo-login">No nightly backups yet.</div>'}
+    <div class="section-title" style="margin:14px 0 8px"><h3>Snapshots</h3></div>
+    ${snapshots.length ? snapshots.map(snapshot => `<article class="team-row">
+      <div class="team-row-main"><strong>${escapeHtml(formatStoreTime(snapshot.created_at))} · ${snapshot.rows} row${snapshot.rows === 1 ? "" : "s"}</strong><span>${escapeHtml(snapshot.reason)}</span></div>
+      <button class="text-button" type="button" data-restore-snapshot="${snapshot.id}">Restore</button>
+    </article>`).join("") : '<div class="demo-login">No snapshots yet. One is saved before every restore.</div>'}
+    <p class="login-error" id="restoreError" aria-live="polite"></p>
+  `;
+  const run = async (payload, label) => {
+    if (!window.confirm(`Restore ${store.name} to ${label}? Records made since then are replaced. The current records are saved as a snapshot first.`)) return;
+    const error = body.querySelector("#restoreError");
+    error.textContent = "";
+    try {
+      const result = await adminRequest(`/api/admin/stores/${store.id}/restore`, { ...payload, confirm: true });
+      const restored = result.restored || {};
+      showToast(`Restored: ${restored.transactions || 0} records, ${restored.shifts || 0} shifts, ${restored.wallets || 0} wallets`);
+      openAdminRestore(store, query);
+    } catch (restoreError) {
+      error.textContent = restoreError.message;
+    }
+  };
+  body.querySelectorAll("[data-restore-backup]").forEach(button => button.addEventListener("click", () =>
+    run({ source: "backup", day: button.dataset.restoreBackup }, `the ${formatReportDate(button.dataset.restoreBackup)} backup`)));
+  body.querySelectorAll("[data-restore-snapshot]").forEach(button => button.addEventListener("click", () =>
+    run({ source: "snapshot", snapshotId: Number(button.dataset.restoreSnapshot) }, "that snapshot")));
+}
+
+async function openAdminSettings() {
+  openModal(`
+    <div class="sheet-header"><div><h3>Payment details</h3><span class="eyebrow">Shown to every store owner</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <button class="text-button" type="button" id="settingsBack" style="margin-bottom:8px">‹ All stores</button>
+    <div id="settingsBody"><div class="demo-login">Loading…</div></div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#settingsBack").addEventListener("click", () => openAdmin());
+  const body = bottomSheet.querySelector("#settingsBody");
+  let data;
+  try {
+    data = await adminRequest("/api/admin/settings");
+  } catch (error) {
+    body.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
+    return;
+  }
+  const settings = data.settings || {};
+  body.innerHTML = `
+    <div class="${data.emailReady ? "demo-login" : "queue-banner attention"}" style="margin-bottom:12px">${data.emailReady
+      ? "Email is set up: sign-up codes and password reset work."
+      : "Email is not set up yet, so sign-ups are not confirmed by email and password reset is off. See “Email” in the README."}</div>
+    <form id="settingsForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
+      <div class="field"><label for="settingPayment">How to pay</label><textarea id="settingPayment" maxlength="2000" placeholder="e.g. Send to GCash 09XX XXX XXXX (Juan D.)">${escapeHtml(settings.payment_instructions || "")}</textarea><small>Shown on every owner’s Plan & billing screen.</small></div>
+      <div class="field"><label for="settingSupport">Support contact</label><div class="input-wrap">${icon("mail")}<input id="settingSupport" maxlength="200" value="${escapeHtml(settings.support_contact || "")}" placeholder="Email, Messenger page or mobile number"></div><small>Shown in the app and on the Terms and Privacy pages.</small></div>
+      <div class="field"><label for="settingBusiness">Business name</label><div class="input-wrap">${icon("account_balance")}<input id="settingBusiness" maxlength="100" value="${escapeHtml(settings.business_name || "")}" placeholder="Ledgerly"></div><small>The name that runs Ledgerly, on the Terms and Privacy pages.</small></div>
+      <p class="login-error" id="settingsError" aria-live="polite"></p>
+      <button class="button primary" type="submit">${icon("save")} Save</button>
+    </form>
+  `;
+  body.querySelector("#settingsForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+      await adminRequest("/api/admin/settings", {
+        payment_instructions: body.querySelector("#settingPayment").value,
+        support_contact: body.querySelector("#settingSupport").value,
+        business_name: body.querySelector("#settingBusiness").value
+      });
+      showToast("Saved");
+      openAdmin();
+    } catch (error) {
+      body.querySelector("#settingsError").textContent = error.message;
     }
   });
 }

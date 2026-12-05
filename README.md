@@ -21,7 +21,7 @@ npm run dev
 
 Open http://localhost:8787.
 
-`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only. `wrangler.jsonc` sets `PRODUCTION=1`, which blocks the demo account; `npm run dev` turns it off locally with `--var PRODUCTION:0`.
+`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only. Email (sign-up codes and password reset) is optional; see [Email](#email-sign-up-codes-and-password-reset). `wrangler.jsonc` sets `PRODUCTION=1`, which blocks the demo account; `npm run dev` turns it off locally with `--var PRODUCTION:0`.
 
 ## Deploy free to a workers.dev domain
 
@@ -58,6 +58,62 @@ The app version shown at the bottom of **Profile & Security** (currently `2.14.3
 After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
 
 GitHub runs the receipt-parser and fee-rule tests (`npm run test:receipt`, `npm run test:fees`) on every push and pull request; see `.github/workflows/test.yml`.
+
+## Subscriptions
+
+Every store runs on a plan:
+
+| Plan | Price | Access |
+|---|---|---|
+| Free trial | free | 7 days from sign-up (`TRIAL_DAYS`) |
+| Monthly | ₱1,500 | 1 calendar month |
+| Annual | ₱18,000 | 12 calendar months |
+| Lifetime | ₱25,000 | no end date |
+| Free access | — | no end date, given by the admin |
+
+Prices, trial length and the grace period are set at the top of `src/worker.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there.
+
+- A paid plan keeps recording for 3 days after it ends (`GRACE_DAYS`); a trial has no grace.
+- After that the store is **read-only**: people still sign in, view, print and export records and close their shift, but cannot record, void, sync balances, change wallets or fees, or invite cashiers. The server answers `402` with the reason.
+- Records a phone made **offline** before the end still sync later: the cashier already handed over or took the cash for them.
+- Plans never renew by themselves. Payments are recorded by the admin, and paid time starts when the current paid time or trial ends, so paying early never loses days.
+- Stores that existed before 2.16 got **Free access**, so nobody was locked out by the update.
+
+Owners see their plan, the prices, how to pay and past payments under **Plan & billing** (avatar menu, or the banner that appears during a trial, near the end of a plan, and once it has ended).
+
+### Ledgerly admin
+
+The person who runs Ledgerly gets a **Ledgerly admin** button in the avatar menu. It is a flag on the account, set by hand:
+
+```bash
+npx wrangler d1 execute ledgerly --remote --command "UPDATE users SET platform_admin = 1 WHERE email = 'you@example.com'"
+```
+
+From there: list and search every store; record a payment (plan, amount, method, reference); add days; give free access or a new trial; suspend a store (read-only, with a reason it sees); download one store's data as SQL; restore one store; delete a store. **Payment details & support contact** sets the payment instructions every owner sees, the support contact, and the business name shown on the Terms and Privacy pages. The admin's own store cannot be suspended or deleted from there.
+
+### Restoring one store
+
+**Restore…** on a store puts that store's records and wallet balances back as they were in a nightly backup, without touching any other store. Its people, plan and payments stay as they are now. Before every restore the store's current records are saved as a snapshot in the backups database, listed on the same screen, so a restore can be undone. Snapshots are kept six months.
+
+### Deleting a store
+
+For a customer who leaves and asks for their data to be removed: **Delete store** (type the store name to confirm) removes the store, its people, wallets, shifts and records, and its snapshots. Payments stay, as the platform's own sales records. Nightly backups still hold the data until they age out (up to six months), as the Privacy Policy says.
+
+## Email: sign-up codes and password reset
+
+With email set up, a new account confirms its email address with an 8-digit code before it is created (one person cannot start trial after trial with made-up addresses), and **Forgot password?** on the sign-in screen emails a code to set a new password. Signing in still needs the authenticator app, so a reset alone does not open a store.
+
+Ledgerly sends mail through [Resend](https://resend.com). To turn it on:
+
+1. Create a Resend account and verify a domain you own (Resend shows the DNS records to add).
+2. Create an API key and store it: `npx wrangler secret put RESEND_API_KEY`
+3. Add the sender to `vars` in `wrangler.jsonc`: `"EMAIL_FROM": "Ledgerly <no-reply@your-domain.com>"`, then deploy.
+
+Until both are set, sign-up works as before without an email code, and password reset tells people to contact support. **Ledgerly admin → Payment details** shows whether email is ready. On a local dev server, `npx wrangler dev --var PRODUCTION:0 --var EMAIL_DEV_LOG:1` prints each email to the console instead of sending it.
+
+## Terms and Privacy
+
+`public/terms.html` and `public/privacy.html` are served at `/terms` and `/privacy` and linked from sign-up, the avatar menu and Plan & billing. Prices, trial length, business name and support contact are filled in from the server. Have them reviewed by a lawyer before charging customers; the refund rule (section 5 of the Terms) and the Lifetime definition (section 7) are business decisions to confirm.
 
 ## Nightly backups
 
