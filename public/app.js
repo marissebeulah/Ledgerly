@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.14.3";
+const APP_VERSION = "2.15.0";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
