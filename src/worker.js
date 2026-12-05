@@ -19,7 +19,7 @@ const MAX_WALLET_FEE_CENTS = 100000;
 // The plans a store can buy. Prices are in centavos; change them here.
 const PLANS = [
   { id: "monthly", name: "Monthly", priceCents: 150000, months: 1 },
-  { id: "annual", name: "Annual", priceCents: 1800000, months: 12 },
+  { id: "annual", name: "Annual", priceCents: 1620000, months: 12 },
   { id: "lifetime", name: "Lifetime", priceCents: 2500000, months: null }
 ];
 const TRIAL_DAYS = 7;
@@ -32,8 +32,26 @@ function planInfo(id) {
   return PLANS.find(plan => plan.id === id) || null;
 }
 
+// regularPrice: what the same months cost on the Monthly plan, so the app can
+// show the discount.
 function publicPlans() {
-  return PLANS.map(plan => ({ id: plan.id, name: plan.name, price: plan.priceCents / 100, months: plan.months }));
+  const monthly = planInfo("monthly");
+  return PLANS.map(plan => ({
+    id: plan.id,
+    name: plan.name,
+    price: plan.priceCents / 100,
+    months: plan.months,
+    regularPrice: monthly && plan.months > 1 ? (monthly.priceCents * plan.months) / 100 : null
+  }));
+}
+
+// Emails that become Ledgerly admins when they sign up. A Worker secret, so
+// the addresses stay out of the repository:
+//   npx wrangler secret put ADMIN_EMAILS   (comma-separated)
+// Granted only after the address is confirmed with an emailed code, so nobody
+// can claim admin by signing up first with one of these addresses.
+function adminEmails(env) {
+  return new Set(String(env.ADMIN_EMAILS || "").split(",").map(email => email.trim().toLowerCase()).filter(Boolean));
 }
 
 // SQLite datetime('now') text ("YYYY-MM-DD HH:MM:SS", UTC) to a Date.
@@ -961,6 +979,9 @@ app.post("/api/auth/register/confirm", async c => {
       .prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?")
       .bind(matchedStep, user.id)
   ];
+  if (emailMode(c.env) && adminEmails(c.env).has(user.email)) {
+    statements.push(c.env.DB.prepare("UPDATE users SET platform_admin = 1 WHERE id = ? AND email_verified = 1").bind(user.id));
+  }
   if (!user.store_id) {
     // A new owner: the store and its shared wallets are created once the
     // authenticator is confirmed, so abandoned signups leave nothing behind.

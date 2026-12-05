@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.16.0";
+const APP_VERSION = "2.16.1";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -4225,6 +4225,7 @@ async function openPlans() {
           <strong>${escapeHtml(plan.name)}</strong>
           <span class="plan-price">${peso(plan.price)}</span>
           <span class="plan-period">${planPeriod(plan)}</span>
+          ${plan.regularPrice > plan.price ? `<span class="plan-save">Save ${peso(plan.regularPrice - plan.price)} (${Math.round((1 - plan.price / plan.regularPrice) * 100)}%)</span>` : ""}
         </article>`).join("")}</div>
       <p class="auth-help">One plan covers one store and all its cashiers, with free tech support and fixes. New stores get a ${data.trialDays}-day free trial. A paid plan keeps recording for ${data.graceDays} days after it ends while your payment arrives; after that Ledgerly is read-only until it is paid, and your records stay.</p>
       ${isOwner() ? `

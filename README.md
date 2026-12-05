@@ -67,7 +67,7 @@ Every store runs on a plan:
 |---|---|---|
 | Free trial | free | 7 days from sign-up (`TRIAL_DAYS`) |
 | Monthly | ₱1,500 | 1 calendar month |
-| Annual | ₱18,000 | 12 calendar months |
+| Annual | ₱16,200 (10% off 12 × Monthly) | 12 calendar months |
 | Lifetime | ₱25,000 | no end date |
 | Free access | — | no end date, given by the admin |
 
@@ -83,7 +83,7 @@ Owners see their plan, the prices, how to pay and past payments under **Plan & b
 
 ### Ledgerly admin
 
-The person who runs Ledgerly gets a **Ledgerly admin** button in the avatar menu. It is a flag on the account, set by hand:
+The person who runs Ledgerly gets a **Ledgerly admin** button in the avatar menu. It is a flag on the account. Emails listed in the `ADMIN_EMAILS` secret (comma-separated: `npx wrangler secret put ADMIN_EMAILS`) get it automatically when they sign up, once their address is confirmed with an emailed code (so only after email is set up). For an account that already exists, or before email is set up, set it by hand:
 
 ```bash
 npx wrangler d1 execute ledgerly --remote --command "UPDATE users SET platform_admin = 1 WHERE email = 'you@example.com'"
