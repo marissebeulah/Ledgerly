@@ -1445,17 +1445,27 @@ function showRecordedReceipt(data, details) {
   });
 }
 
-function printReceiptElement(sheet) {
-  const receipt = sheet.outerHTML;
-  const printWindow = window.open("", "_blank", "width=420,height=700");
-  if (!printWindow) {
-    showToast("Allow pop-ups to print the receipt.");
+// Prints a standalone page: a pop-up in the browser, Android's print screen in
+// the app (mobile/native.js), where pop-ups and window.print() do not exist.
+function printDocument(html, features, blockedMessage) {
+  if (window.LedgerlyNative) {
+    window.LedgerlyNative.print(html).catch(error => showToast(error.message));
     return;
   }
-  printWindow.document.write(`<!doctype html><html><head><title>Ledgerly Receipt</title><style>body{font-family:Arial,sans-serif;padding:24px}.receipt-sheet{max-width:320px;margin:auto}.receipt-brand{text-align:center;border-bottom:1px dashed #333;padding-bottom:12px;margin-bottom:12px}.receipt-brand strong,.receipt-brand span{display:block}.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:12px}.receipt-total{border-top:1px dashed #333;padding-top:10px;font-size:16px}@media print{body{padding:0}}</style></head><body>${receipt}</body></html>`);
+  const printWindow = window.open("", "_blank", features);
+  if (!printWindow) {
+    showToast(blockedMessage);
+    return;
+  }
+  printWindow.document.write(html);
   printWindow.document.close();
   printWindow.focus();
   printWindow.print();
+}
+
+function printReceiptElement(sheet) {
+  const receipt = sheet.outerHTML;
+  printDocument(`<!doctype html><html><head><title>Ledgerly Receipt</title><style>body{font-family:Arial,sans-serif;padding:24px}.receipt-sheet{max-width:320px;margin:auto}.receipt-brand{text-align:center;border-bottom:1px dashed #333;padding-bottom:12px;margin-bottom:12px}.receipt-brand strong,.receipt-brand span{display:block}.receipt-line,.receipt-total{display:flex;justify-content:space-between;gap:12px;margin:8px 0;font-size:12px}.receipt-total{border-top:1px dashed #333;padding-top:10px;font-size:16px}@media print{body{padding:0}}</style></head><body>${receipt}</body></html>`, "width=420,height=700", "Allow pop-ups to print the receipt.");
 }
 
 function timeAgo(value) {
@@ -1960,6 +1970,16 @@ function walletAppHint() {
 function openWalletApp() {
   const info = walletInfo();
   const launch = walletLaunch(info);
+  // In the Android app (mobile/native.js) the wallet opens by its package name.
+  if (window.LedgerlyNative) {
+    state.syncLeftForGcash = true;
+    window.LedgerlyNative.openWallet(info).then(opened => {
+      if (opened) return;
+      state.syncLeftForGcash = false;
+      showToast(`${info.name} did not open. Check that it is installed, or open it from your home screen.`);
+    });
+    return;
+  }
   if (/android/i.test(navigator.userAgent)) {
     state.syncLeftForGcash = true;
     followLink(walletIntent(info));
@@ -2583,6 +2603,11 @@ function bindLedger() {
       return;
     }
     const params = new URLSearchParams({ from: state.ledgerFrom, to: state.ledgerTo, wallet: state.ledgerWallet });
+    if (window.LedgerlyNative) {
+      window.LedgerlyNative.download(`/api/export?${params}`, `ledgerly-${state.ledgerFrom}-to-${state.ledgerTo}.csv`)
+        .catch(error => showToast(error.message));
+      return;
+    }
     window.location.href = `/api/export?${params}`;
   });
   document.getElementById("reportDateButton")?.addEventListener("click", openDateSelector);
@@ -2789,11 +2814,6 @@ function openVoidSheet(reference) {
 function printLedgerReport() {
   const rows = Array.from(state.ledgerRows.values());
   const totals = state.ledgerTotals || {};
-  const printWindow = window.open("", "_blank", "width=1000,height=750");
-  if (!printWindow) {
-    showToast("Allow pop-ups to print the report");
-    return;
-  }
 
   const tableRows = rows.map(row => {
     const flows = recordFlows(row);
@@ -2815,7 +2835,7 @@ function printLedgerReport() {
   const range = formatReportRange(state.ledgerFrom, state.ledgerTo);
   const recorded = (Number(totals.in_count) || 0) + (Number(totals.out_count) || 0) + (Number(totals.load_count) || 0);
   const net = reportNetTotals(totals);
-  printWindow.document.write(`<!doctype html>
+  printDocument(`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8">
@@ -2866,10 +2886,7 @@ function printLedgerReport() {
           <tbody>${tableRows || `<tr><td colspan="11">No transactions found for this date range.</td></tr>`}</tbody>
         </table>
       </body>
-    </html>`);
-  printWindow.document.close();
-  printWindow.focus();
-  printWindow.print();
+    </html>`, "width=1000,height=750", "Allow pop-ups to print the report");
 }
 
 function filterLedger() {
