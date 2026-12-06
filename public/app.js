@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.16.1";
+const APP_VERSION = "2.16.2";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -3296,6 +3296,7 @@ function openDateSelector() {
 function loginView() {
   return `<div class="login-page view-enter">
     <div class="login-brand"><div class="brand-mark">L</div><h1>Ledgerly</h1></div>
+    <p class="login-about">A record book for cash-in, cash-out and load stores: track transactions, wallet balances, the cash drawer and service fees.</p>
     <form class="login-card card" id="loginForm">
       <h2>Sign in to Ledgerly</h2>
       <div class="field"><label for="loginEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="loginEmail" type="email" autocomplete="username" required></div></div>
@@ -3306,6 +3307,17 @@ function loginView() {
       <button class="text-button auth-switch" type="button" id="createAccountButton">Create a new account</button>
     </form>
     <div id="installCardSlot" data-where="login">${installCardHtml("login")}</div>
+    ${independenceNoticeHtml()}
+  </div>`;
+}
+
+// Shown under the sign-in form, and repeated in index.html for visitors without
+// JavaScript, so anyone landing here sees at once that this is Ledgerly's own
+// account, not a wallet or bank login.
+function independenceNoticeHtml() {
+  return `<div class="login-notice">
+    <p>Ledgerly is an independent app and is <strong>not affiliated with GCash, Maya, GoTyme, MariBank</strong> or any bank or e-wallet. Sign in with your Ledgerly account only. Ledgerly never asks for your wallet MPIN, passcode or OTP.</p>
+    <p class="legal-links"><a href="/terms" target="_blank" rel="noopener">Terms of Service</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
   </div>`;
 }
 

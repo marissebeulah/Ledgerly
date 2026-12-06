@@ -688,6 +688,10 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
 .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
 .login-brand h1 { margin: 0; font: 700 28px "Plus Jakarta Sans", sans-serif; }
 .login-brand .brand-mark { width: 44px; height: 44px; font-size: 20px; }
+.login-about { margin: -12px 0 18px;color: var(--muted); font-size: 13px; line-height: 1.5; }
+.login-notice { margin-top: 16px; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
+.login-notice p { margin: 0; }
+.login-notice p + p { margin-top: 6px; }
 .login-card { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
 .login-card h2 { margin: 0; font-size: 20px; }
 .login-error { margin: 0; color: var(--rose); font-size: 12px; }
@@ -782,6 +786,9 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
   line-height: 1.5;
   text-align: center;
 }
+.noscript-note p { margin: 0; }
+.noscript-note p + p { margin-top: 8px; font-size: 11px; opacity: .85; }
+.noscript-note a { color: white; font-weight: 700; }
 
 /* ---------- 2.12: shifts, offline queue, voids, team ---------- */
 .shift-card { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; }
