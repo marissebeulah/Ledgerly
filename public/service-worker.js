@@ -1,4 +1,4 @@
-const CACHE_NAME = "ledgerly-shell-v33";
+const CACHE_NAME = "ledgerly-shell-v34";
 const SHARE_CACHE = "ledgerly-share-v1";
 const SHARE_IMAGE_KEY = "/__shared-balance-image";
 const SHARE_TEXT_KEY = "/__shared-balance-text";

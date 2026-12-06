@@ -4,6 +4,7 @@
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const mobile = join(dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = join(mobile, "..", "public");
@@ -22,6 +23,13 @@ cpSync(publicDir, www, {
   recursive: true,
   filter: source => !SKIP.has(source.slice(publicDir.length + 1).replace(/\\/g, "/"))
 });
+
+// Android's packager unzips every asset named *.gz and drops the ".gz", so the
+// screenshot reader's eng.traineddata.gz would be missing under that name.
+// Unzip it here instead; app.js asks for the plain file in the app (gzip: false).
+const langGz = join(www, "vendor", "tesseract", "lang", "eng.traineddata.gz");
+writeFileSync(langGz.slice(0, -3), gunzipSync(readFileSync(langGz)));
+rmSync(langGz);
 
 const native = readFileSync(join(mobile, "native.js"), "utf8").replace("__API_BASE__", apiBase);
 writeFileSync(join(www, "native.js"), native);

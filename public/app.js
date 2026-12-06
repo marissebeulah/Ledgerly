@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.16.2";
+const APP_VERSION = "2.16.3";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -1795,7 +1795,9 @@ async function createOcrWorker(labels, onStatus, plans) {
     corePath: "/vendor/tesseract/core/tesseract-core-lstm.wasm.js",
     langPath: "/vendor/tesseract/lang",
     workerBlobURL: false,
-    gzip: true,
+    // The Android build unzips eng.traineddata.gz (mobile/scripts/build-www.mjs),
+    // since Android's packager would do it anyway and drop the .gz name.
+    gzip: !window.LedgerlyNative,
     logger: message => {
       if (!onStatus) return;
       if (message.status === "recognizing text") {

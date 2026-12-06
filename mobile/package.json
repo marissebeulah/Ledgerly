@@ -1,6 +1,6 @@
 {
   "name": "ledgerly-mobile",
-  "version": "2.16.2",
+  "version": "2.16.3",
   "private": true,
   "description": "Ledgerly as an Android app: the web app in public/ wrapped with Capacitor, talking to the deployed Ledgerly API",
   "type": "module",
