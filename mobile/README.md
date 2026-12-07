@@ -3,7 +3,7 @@
 The Ledgerly web app (`../public/`) packed into an Android app with
 [Capacitor](https://capacitorjs.com/). The app's screens are inside the APK;
 every `/api/` request goes to the deployed Ledgerly server set in
-`ledgerly.config.json`, so accounts, records and the D1 database are the same
+`ledgerly.config.json`, so accounts, records and the database are the same
 as on the website.
 
 ## What differs from the website
@@ -56,5 +56,7 @@ another computer means uninstalling the old app first.
 
 ## Pointing at another server
 
-Change `apiBase` in `ledgerly.config.json` (for example to
-`https://ledgerly.eu.org` once that domain is live), then `npm run apk`.
+Change `apiBase` in `ledgerly.config.json` to the server's address, with no
+trailing slash, then `npm run apk`. It names the Netlify address (see the main
+README). An APK built before the move still talks to the old Cloudflare server
+until a new one is installed over it.

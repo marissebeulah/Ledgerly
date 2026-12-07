@@ -6,7 +6,8 @@ const app = new Hono();
 const SESSION_COOKIE = "ledgerly_session";
 const SESSION_TTL_SECONDS = 24 * 60 * 60;
 const DEMO_EMAIL = "cashier@ledgerly.local";
-// Cloudflare's WebCrypto rejects PBKDF2 iteration counts above 100,000.
+// Every stored password hash uses 100,000 (the most Cloudflare Workers, the
+// first host, allowed); verifyPassword reads the count from each hash.
 const PBKDF2_ITERATIONS = 100000;
 const QR_IMAGE_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_QR_IMAGE_LENGTH = 700000;
@@ -45,9 +46,9 @@ function publicPlans() {
   }));
 }
 
-// Emails that become Ledgerly admins when they sign up. A Worker secret, so
-// the addresses stay out of the repository:
-//   npx wrangler secret put ADMIN_EMAILS   (comma-separated)
+// Emails that become Ledgerly admins when they sign up. An environment
+// variable on the host (comma-separated), so the addresses stay out of the
+// repository.
 // Granted only after the address is confirmed with an emailed code, so nobody
 // can claim admin by signing up first with one of these addresses.
 function adminEmails(env) {
@@ -532,12 +533,17 @@ app.use("*", async (c, next) => {
   if (isSecureRequest(c)) headers.set("Strict-Transport-Security", "max-age=31536000");
 });
 
-// Sign-in routes also pass Cloudflare's rate limiter (AUTH_LIMITER in
-// wrangler.jsonc), which counts across Cloudflare's servers; allowRequest's
-// limits below only count within one server's memory.
+// The caller's IP address, which the host entry (netlify/functions/api.mjs,
+// src/node.js) takes from the connection, never from a header.
+function clientIp(c) {
+  return c.env.CLIENT_IP || "unknown";
+}
+
+// Sign-in routes also pass AUTH_LIMITER (src/platform/rate-limit.js): 20
+// attempts a minute per IP address and route.
 app.use("/api/auth/*", async (c, next) => {
   if (c.env.AUTH_LIMITER && c.req.method === "POST") {
-    const ip = c.req.header("cf-connecting-ip") || "unknown";
+    const ip = clientIp(c);
     const { success } = await c.env.AUTH_LIMITER.limit({ key: `${ip}:${c.req.path}` });
     if (!success) return c.json({ error: "Too many attempts. Wait a minute and try again." }, 429);
   }
@@ -547,7 +553,7 @@ app.use("/api/auth/*", async (c, next) => {
 /* ---------- email: confirmation and password-reset codes ---------- */
 
 // Mail goes out through Resend (resend.com) once two settings exist:
-//   RESEND_API_KEY  secret: npx wrangler secret put RESEND_API_KEY
+//   RESEND_API_KEY  secret environment variable on the host
 //   EMAIL_FROM      var, e.g. "Ledgerly <no-reply@your-domain.com>", on a
 //                   domain verified in Resend
 // Until then sign-up works without email confirmation and password reset
@@ -697,7 +703,7 @@ app.post("/api/auth/login", async c => {
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   const ipRateKey = `login-ip:${ip}`;
   const rateKey = `login:${ip}:${email}`;
   if (!allowRequest(ipRateKey, 30, 15 * 60 * 1000) || !allowRequest(rateKey, 8, 15 * 60 * 1000)) {
@@ -719,7 +725,7 @@ app.post("/api/auth/login", async c => {
 });
 
 app.post("/api/auth/login/verify", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   if (!allowRequest(`login-verify:${ip}`, 10, 15 * 60 * 1000)) {
     return c.json({ error: "Too many verification attempts. Try again later." }, 429);
   }
@@ -755,7 +761,7 @@ app.post("/api/auth/logout", requireAuth, async c => {
 });
 
 app.post("/api/auth/register", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   if (!allowRequest(`register:${ip}`, 5, 15 * 60 * 1000)) {
     return c.json({ error: "Too many account requests. Try again later." }, 429);
   }
@@ -886,7 +892,7 @@ app.post("/api/auth/register", async c => {
 
 // A new sign-up code for an account that is still being set up.
 app.post("/api/auth/register/resend", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
   if (!allowRequest(`register-resend:${ip}`, 10, 15 * 60 * 1000) || !allowRequest(`register-resend-email:${email}`, 4, 15 * 60 * 1000)) {
@@ -909,7 +915,7 @@ app.post("/api/auth/register/resend", async c => {
 });
 
 app.post("/api/auth/login/recovery", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   if (!allowRequest(`login-recovery:${ip}`, 10, 15 * 60 * 1000)) {
     return c.json({ error: "Too many recovery attempts. Try again later." }, 429);
   }
@@ -946,7 +952,7 @@ app.post("/api/auth/login/recovery", async c => {
 });
 
 app.post("/api/auth/register/confirm", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   if (!allowRequest(`register-confirm:${ip}`, 10, 15 * 60 * 1000)) {
     return c.json({ error: "Too many verification attempts. Try again later." }, 429);
   }
@@ -1012,7 +1018,7 @@ app.post("/api/auth/register/confirm", async c => {
 // needs the authenticator app, so the email account alone is not enough to
 // get into a store.
 app.post("/api/auth/password/forgot", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
   if (!allowRequest(`password-forgot:${ip}`, 5, 15 * 60 * 1000) || !allowRequest(`password-forgot-email:${email}`, 3, 60 * 60 * 1000)) {
@@ -1044,7 +1050,7 @@ app.post("/api/auth/password/forgot", async c => {
 });
 
 app.post("/api/auth/password/reset", async c => {
-  const ip = c.req.header("cf-connecting-ip") || "unknown";
+  const ip = clientIp(c);
   if (!allowRequest(`password-reset:${ip}`, 10, 15 * 60 * 1000)) {
     return c.json({ error: "Too many attempts. Try again later." }, 429);
   }
@@ -1237,7 +1243,7 @@ app.post("/api/auth/logout-all", requireAuth, async c => {
 
 // Timestamps are stored in UTC. Reports, "today", receipts and CSV times use
 // the store's local time: Philippine time (UTC+8, no daylight saving) unless
-// UTC_OFFSET_MINUTES is set as a Worker variable.
+// the UTC_OFFSET_MINUTES environment variable is set.
 function utcOffsetMinutes(env) {
   const value = Number(env.UTC_OFFSET_MINUTES);
   return env.UTC_OFFSET_MINUTES !== undefined && Number.isInteger(value) && value >= -720 && value <= 840 ? value : 480;
@@ -2644,7 +2650,8 @@ app.all("*", async c => {
   const response = new Response(assetResponse.body, assetResponse);
   const pathname = new URL(c.req.url).pathname;
   if (pathname.endsWith(".webmanifest")) response.headers.set("Content-Type", "application/manifest+json");
-  if (pathname.endsWith(".html")) response.headers.set("Cache-Control", "no-store");
+  // Pages (/, /terms, /privacy) are never cached, so a new version shows at once.
+  if ((response.headers.get("Content-Type") || "").startsWith("text/html")) response.headers.set("Cache-Control", "no-store");
   if (pathname.endsWith("/service-worker.js")) response.headers.set("Cache-Control", "no-cache");
   if (pathname.startsWith("/vendor/")) response.headers.set("Cache-Control", "public, max-age=604800");
   if (pathname.endsWith(".traineddata.gz")) response.headers.set("Content-Type", "application/gzip");
@@ -2653,7 +2660,7 @@ app.all("*", async c => {
 
 /* ---------- nightly: backup and clean-up ---------- */
 
-// Every night (the cron in wrangler.jsonc) the store's data is copied into the
+// Every night (netlify/functions/nightly.mjs) the store's data is copied into the
 // separate BACKUP_DB database as SQL that replays into a database with the
 // same migrations, and expired sign-in sessions are deleted. Sessions are
 // not backed up: they expire within a day. Backups do hold password hashes
@@ -2778,9 +2785,6 @@ app.onError((error, c) => {
   return c.json({ error: "Something went wrong. Try again." }, 500);
 });
 
-export default {
-  fetch: app.fetch,
-  scheduled(controller, env, ctx) {
-    ctx.waitUntil(runNightly(env));
-  }
-};
+// The host entries (netlify/functions for the server, src/node.js for local
+// development) serve app.fetch(request, env) and run runNightly(env) daily.
+export { app, runNightly };

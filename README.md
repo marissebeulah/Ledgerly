@@ -1,63 +1,74 @@
 # Ledgerly
 
-A mobile-first e-wallet merchant operations system that runs free on Cloudflare Workers with a D1 database.
+A mobile-first e-wallet merchant operations system. The server (Hono) runs free on [Netlify](https://www.netlify.com) and keeps its data in [Turso](https://turso.tech), a hosted SQLite database.
 
 ## Project layout
 
-- `src/worker.js` — API (Hono) running on Cloudflare Workers
-- `public/` — the app shell, served as Workers static assets
-- `migrations/` — D1 schema migrations
+- `src/app.js` — the API and server (Hono), independent of the host
+- `netlify/functions/` — the hosted server on Netlify: `api.mjs` answers `/api/*` and `/share-target`, `nightly.mjs` runs the nightly job; `netlify.toml` and `public/_headers` configure the site
+- `src/node.js` — the local development server (Node)
+- `src/platform/` — what the host provides: the database layer (`d1.js`; Turso over HTTP in `hrana.js`, a local SQLite file in `sqlite-local.js`), static files from `public/` for local development (`assets.js`), the sign-in rate limiter, and settings (`env.js`)
+- `public/` — the app shell and static files
+- `migrations/` — SQLite schema migrations
 - `seed/demo.sql` — optional local-only demo data
-- `wrangler.jsonc` — Worker, assets, and D1 bindings
+- `mobile/` — the Android app (see `mobile/README.md`)
 
 ## Run locally
 
+Needs Node 24 or newer.
+
 ```bash
 npm install
-npx wrangler d1 migrations apply ledgerly --local
+cp .env.example .env        # optional: local settings
+npm run db:migrate
 npm run db:seed:local
 npm run dev
 ```
 
 Open http://localhost:8787.
 
-`npm run dev` runs the same Worker and D1 bindings locally through Wrangler, so no separate Node server is involved. Local database files live under `.wrangler/` and are ignored by git. No environment variables or API keys are needed: sign-in codes are generated on the device, and the demo account is password-only. Email (sign-up codes and password reset) is optional; see [Email](#email-sign-up-codes-and-password-reset). `wrangler.jsonc` sets `PRODUCTION=1`, which blocks the demo account; `npm run dev` turns it off locally with `--var PRODUCTION:0`.
+With no settings, the data is in `.data/ledgerly.db` (and backups in `.data/ledgerly-backups.db`) on this computer, ignored by git. No API keys are needed: sign-in codes come from an authenticator app, and the demo account is password-only. `PRODUCTION` is off locally, so the demo account can sign in. Email is optional; with `EMAIL_DEV_LOG=1` (as in `.env.example`) each email is printed to the console instead of sent. `npm run nightly` runs the nightly job once.
 
-## Deploy free to a workers.dev domain
+## Settings
 
-Cloudflare gives every account a free `*.workers.dev` subdomain. Deployment is free on the Workers Free plan and needs no server of your own.
+The server reads environment variables (`.env.example` lists them all). Locally they come from `.env`; on Netlify, from the site's **Environment variables**, which `npm run deploy` sets. Never commit real values: `.env` and `.env.*` are ignored by git.
 
-These steps are already completed for this project (the live database ID is in `wrangler.jsonc`); they apply to a fresh account or a fresh clone.
+| Variable | What it is |
+|---|---|
+| `LEDGERLY_DB_URL`, `LEDGERLY_DB_TOKEN` | The main database: `libsql://<database>-<organization>.turso.io` and a token for it |
+| `BACKUP_DB_URL`, `BACKUP_DB_TOKEN` | The nightly-backup database, as private as the main one |
+| `PRODUCTION` | `1` on the hosted server: blocks the seed demo account |
+| `ADMIN_EMAILS` | Comma-separated emails that become Ledgerly admins (see below) |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Email codes (see below) |
+| `UTC_OFFSET_MINUTES` | The stores' time zone; default 480 (Philippines) |
 
-1. Sign in: `npx wrangler login`
-2. Create the database: `npx wrangler d1 create ledgerly`
-   Copy the printed `database_id` into `wrangler.jsonc`, replacing `00000000-0000-0000-0000-000000000000`.
-3. Apply the schema: `npm run db:migrate`
-4. Deploy: `npm run deploy`
+The database scripts read `.env`, or with `--env NAME` the file `.env.NAME`. Keep the Turso settings in `.env.turso` and add `--env turso` to work on the live databases.
 
-Your app is then at `https://ledgerly.<your-subdomain>.workers.dev`. The subdomain is chosen once per account in the Cloudflare dashboard under **Workers & Pages**.
+## Deploy free on Netlify with Turso
 
-No secrets are required. Sign-in codes come from an authenticator app on the phone, so there is no SMS provider, no per-message charge, and no third-party account.
+Both have free plans with no card needed. Everything is done from this computer by two scripts; the setup tokens they need go in `.env.deploy` (ignored by git).
 
-### About a "free domain"
+1. **Tokens.** Turso: dashboard → **Settings → API Tokens → Create API Token**, saved as `TURSO_API_TOKEN`. Netlify: **User settings → Applications → Personal access tokens → New access token**, saved as `NETLIFY_AUTH_TOKEN`.
+2. **Databases.** `node scripts/setup-turso.mjs` creates `ledgerly` and `ledgerly-backups` in Ohio, next to Netlify's functions (they run in us-east-2 on the free plan, and every request makes several database queries) with a token for each, and writes them to `.env.turso`. Then `npm run db:migrate -- --env turso` (skip this when moving data from Cloudflare: see below) and `npm run test:db -- --env turso`, which checks the database layer against the real Turso database (it uses and drops two test tables).
+3. **Server.** `npm run deploy` creates the Netlify site on first use (`ledgerly.netlify.app`, or the next free name; its id is saved in `.env.deploy`), sets its environment variables from `.env.turso`, `PRODUCTION=1`, and `ADMIN_EMAILS` and the email settings from `.env.production` (or `.env`), then deploys `public/` and `netlify/functions` to production and prints the address. It installs the Netlify CLI into `.tools/netlify` (ignored by git) the first time.
+4. **Check.** `npm run smoke -- https://<that address>`.
 
-Cloudflare does not include a free custom domain. Every account gets a free `*.workers.dev` address, which is permanent and does not expire. If you later want `ledgerly.com` or similar, Cloudflare Registrar sells domains at cost (roughly $10/year, not free); after adding it as a zone you can attach it to this Worker as a Custom Domain at no extra hosting cost.
+Once set up, delete the two setup tokens in the Turso and Netlify dashboards if nothing else needs them, and make a new Netlify token when it is time to deploy again. The app's own database tokens in `.env.turso` stay.
+
+Moving the existing data from Cloudflare is a separate, one-time step: see [Moving from Cloudflare](#moving-from-cloudflare-one-time).
 
 ## Updating a deployed app
 
-This project is deployed at `https://ledgerly.marissebeulah.workers.dev`, and the database ID in `wrangler.jsonc` points at the live D1 database. Every `npm run deploy` replaces the live code in place: the URL and the data in D1 both stay the same.
-
-- **UI or Worker code change:** `npm run deploy`
-- **Schema change:** add a new file such as `migrations/0003_add_something.sql`, then `npm run db:migrate` followed by `npm run deploy`
-- Never edit a migration that has already been applied; it is recorded and will not run again.
-- There is no script that seeds the deployed database: the demo account has a publicly known password. Should it ever get there, `PRODUCTION=1` in `wrangler.jsonc` still blocks it from signing in.
-- Do not change `name` in `wrangler.jsonc` unless you want a different URL; a rename deploys a new Worker and the old address stops serving the app.
+- **UI or server code change:** `npm run deploy`. The address stays the same, and the data stays in Turso.
+- **Schema change:** add a new file such as `migrations/0012_add_something.sql`, run `npm run db:migrate -- --env turso` (it applies only what is new, each file in its own transaction), then deploy.
+- Never edit a migration that has already been applied; it is recorded in the `d1_migrations` table and will not run again.
+- There is no script that seeds the deployed database: the demo account has a publicly known password, and `npm run db:sql` refuses the demo seed for anything but a local file. Should it ever get there, `PRODUCTION=1` still blocks it from signing in.
 
 The app version shown at the bottom of **Profile & Security** (currently `2.16.3`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
-After a deploy, `npm run smoke` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Pass a URL to check another environment (`npm run smoke -- http://127.0.0.1:8787`).
+After a deploy, `npm run smoke -- https://<your address>` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, that pages, files and the API send the same security headers, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Without an address it checks the local server.
 
-GitHub runs the receipt-parser and fee-rule tests (`npm run test:receipt`, `npm run test:fees`) on every push and pull request; see `.github/workflows/test.yml`.
+GitHub runs the tests on every push and pull request (`.github/workflows/test.yml`): the receipt parser and fee rules, `npm run test:db` (the database layer, on a local file and on a stand-in Turso server built from Turso's published protocol), and `npm run test:hosted` (the two Netlify functions run end to end on that stand-in, behind a stand-in for Netlify's CDN that applies `public/_headers`: migrations, smoke test, sign-in, recording, voiding, export, static files and their headers, and the nightly backup).
 
 ## Subscriptions
 
@@ -71,7 +82,7 @@ Every store runs on a plan:
 | Lifetime | ₱25,000 | no end date |
 | Free access | — | no end date, given by the admin |
 
-Prices, trial length and the grace period are set at the top of `src/worker.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there.
+Prices, trial length and the grace period are set at the top of `src/app.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there.
 
 - A paid plan keeps recording for 3 days after it ends (`GRACE_DAYS`); a trial has no grace.
 - After that the store is **read-only**: people still sign in, view, print and export records and close their shift, but cannot record, void, sync balances, change wallets or fees, or invite cashiers. The server answers `402` with the reason.
@@ -83,10 +94,10 @@ Owners see their plan, the prices, how to pay and past payments under **Plan & b
 
 ### Ledgerly admin
 
-The person who runs Ledgerly gets a **Ledgerly admin** button in the avatar menu. It is a flag on the account. Emails listed in the `ADMIN_EMAILS` secret (comma-separated: `npx wrangler secret put ADMIN_EMAILS`) get it automatically when they sign up, once their address is confirmed with an emailed code (so only after email is set up). For an account that already exists, or before email is set up, set it by hand:
+The person who runs Ledgerly gets a **Ledgerly admin** button in the avatar menu. It is a flag on the account. Emails listed in the `ADMIN_EMAILS` setting (comma-separated) get it automatically when they sign up, once their address is confirmed with an emailed code (so only after email is set up). For an account that already exists, or before email is set up, set it by hand:
 
 ```bash
-npx wrangler d1 execute ledgerly --remote --command "UPDATE users SET platform_admin = 1 WHERE email = 'you@example.com'"
+npm run db:sql -- --env turso --command "UPDATE users SET platform_admin = 1 WHERE email = 'you@example.com'"
 ```
 
 From there: list and search every store; record a payment (plan, amount, method, reference); add days; give free access or a new trial; suspend a store (read-only, with a reason it sees); download one store's data as SQL; restore one store; delete a store. **Payment details & support contact** sets the payment instructions every owner sees, the support contact, and the business name shown on the Terms and Privacy pages. The admin's own store cannot be suspended or deleted from there.
@@ -106,10 +117,10 @@ With email set up, a new account confirms its email address with an 8-digit code
 Ledgerly sends mail through [Resend](https://resend.com). To turn it on:
 
 1. Create a Resend account and verify a domain you own (Resend shows the DNS records to add).
-2. Create an API key and store it: `npx wrangler secret put RESEND_API_KEY`
-3. Add the sender to `vars` in `wrangler.jsonc`: `"EMAIL_FROM": "Ledgerly <no-reply@your-domain.com>"`, then deploy.
+2. Create an API key and put it in `.env.production` as `RESEND_API_KEY` (create the file if needed; it is ignored by git).
+3. Set `EMAIL_FROM` there too, for example `Ledgerly <no-reply@your-domain.com>`, with `ADMIN_EMAILS`, then run `npm run deploy`.
 
-Until both are set, sign-up works as before without an email code, and password reset tells people to contact support. **Ledgerly admin → Payment details** shows whether email is ready. On a local dev server, `npx wrangler dev --var PRODUCTION:0 --var EMAIL_DEV_LOG:1` prints each email to the console instead of sending it.
+Until both are set, sign-up works as before without an email code, and password reset tells people to contact support. **Ledgerly admin → Payment details** shows whether email is ready. On a local dev server, `EMAIL_DEV_LOG=1` in `.env` prints each email to the console instead of sending it.
 
 ## Terms and Privacy
 
@@ -117,28 +128,18 @@ Until both are set, sign-up works as before without an email code, and password 
 
 ## Nightly backups
 
-Every night at 02:00 Manila time (the cron trigger in `wrangler.jsonc`) the Worker copies every table except sign-in sessions into a second D1 database, `ledgerly-backups` (binding `BACKUP_DB`), as SQL that replays into the main database. It keeps every night's copy for 14 days and Sunday copies for six months. The same job deletes expired sign-in sessions.
+Every night at 02:00 Manila time (the scheduled function `netlify/functions/nightly.mjs`, at 18:00 UTC; the site's **Functions** page in Netlify has a **Run now** button) the server copies every table except sign-in sessions into the second Turso database, `ledgerly-backups` (`BACKUP_DB_URL`), as SQL that replays into the main database. It keeps every night's copy for 14 days and Sunday copies for six months. The same job deletes expired sign-in sessions.
 
 ```bash
-npm run db:backups                        # list the backups
-npm run db:backups -- --day 2026-12-04    # download one to .d1-export/backup-2026-12-04.sql
+npm run db:backups -- --env turso                      # list the backups
+npm run db:backups -- --env turso --day 2026-12-04     # download one to .d1-export/backup-2026-12-04.sql
 ```
 
-To restore, take a copy of the current data first (`npm run db:export`, or note a Time Travel bookmark with `npx wrangler d1 time-travel info ledgerly`), then replay the file: `npx wrangler d1 execute ledgerly --remote --file=.d1-export/backup-2026-12-04.sql`. It replaces every table it holds, and everyone signs in again. Backups include password hashes and authenticator secrets, so keep the files private (`.d1-export/` is ignored by git). D1's own Time Travel also restores the main database to any minute in the last 30 days (`npx wrangler d1 time-travel restore ledgerly --timestamp=...`). The backups database lives in the same Cloudflare account; for a copy outside it, download one now and then.
+To restore, take a copy of the current data first (`npm run db:export -- --env turso`), then replay the file: `npm run db:sql -- .d1-export/backup-2026-12-04.sql --env turso`. It replaces every table it holds, and everyone signs in again. Backups include password hashes and authenticator secrets, so keep the files private (`.d1-export/` is ignored by git). Turso also keeps its own point-in-time restore (one day on the free plan). The backups database is in the same Turso account; for a copy outside it, download one now and then.
 
 ## Rolling back a bad deploy
 
-Cloudflare keeps version history for the Worker, so a bad release can be undone without touching your data.
-
-```bash
-# see what is live and which versions exist
-npx wrangler deployments list
-
-# roll back to a specific version ID
-npx wrangler rollback <version-id> --message "Reason for rollback"
-```
-
-In the dashboard: **Workers & Pages** → `ledgerly` → **Deployments** → pick the version → **Rollback**. The first deploy of this repo is version `16d86b18-f325-41dd-a66d-0758dc4892e3`.
+Netlify keeps every deploy, so a bad release can be undone without touching the data: in the Netlify dashboard open the site's **Deploys**, choose the last good one and **Publish deploy**. Or revert the commit and run `npm run deploy`.
 
 Rolling back restores **code only**. Applied migrations stay applied, and rows written after the bad deploy stay in the database. If a bad migration is the problem, roll the code back and ship a compensating migration rather than deleting data.
 
@@ -161,7 +162,7 @@ Ledgerly includes PWA installation support:
 
 Browser assets live in `public/` and are served from the site root. Source files, migrations, and package files are outside that folder, so they are not exposed over HTTP.
 
-Cloudflare serves those files directly, without running the Worker, except `/api/*`, `/share-target` and `/vendor/*` (`run_worker_first` in `wrangler.jsonc`). Their security headers come from `public/_headers`, which must match the Worker's: when you change `CONTENT_SECURITY_POLICY` in `src/worker.js`, change `public/_headers` too. `npm run smoke` checks that the two agree.
+On Netlify the CDN serves those files (`/terms` serves `terms.html`) with the headers in `public/_headers`, and only `/api/*` and `/share-target` run `src/app.js`, which adds the same security headers to the API (`CONTENT_SECURITY_POLICY`). Keep the two in step: the smoke test fails if a page, a file and the API send different ones. Pages are never cached, `/service-worker.js` is revalidated every time, and `/vendor/` is cached for a week. Locally, `npm run dev` serves `public/` through `src/app.js` (`src/platform/assets.js`).
 
 ## Demo account
 
@@ -176,10 +177,10 @@ The seed creates an account with a publicly known password and no second factor,
 
 Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly then shows a QR code: scan it with any authenticator app (Google Authenticator, Authy, Microsoft Authenticator, 1Password, …) and enter the 6-digit code it displays. The account exists only once that code is confirmed, and every future sign-in asks for the current code after the password. An account whose setup was started but never confirmed cannot sign in with the password alone; signing up again with the same email and password shows a new QR code.
 
-This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto in the Worker:
+This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto on the server:
 
 - No SMS provider, no API keys, no per-code cost, no phone number required.
-- The shared secret is generated in the Worker and stored in the `users` table; the code is computed by the Worker and compared against the app's code within a ±30-second window.
+- The shared secret is generated on the server and stored in the `users` table; the code is computed by the server and compared against the app's code within a ±30-second window.
 - A code can only be used once: the counter step of every accepted code is recorded in `totp_last_step` and older steps are rejected, so a code cannot be replayed.
 - Phone number is optional and is stored only as profile information; it is never used for verification.
 
@@ -198,7 +199,7 @@ Signing up again with an email whose account has no second factor is refused unl
 With the authenticator app gone and every recovery code used, sign-in is blocked. Recover the account by clearing the second factor directly in the database, for example:
 
 ```bash
-npx wrangler d1 execute ledgerly --remote \
+npm run db:sql -- --env turso \
   --command "UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE email = 'you@example.com'"
 ```
 
@@ -206,46 +207,28 @@ Then sign in with the password alone and choose **Replace authenticator app** (o
 
 The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; it turns amber at two codes or fewer and red at zero. **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
 
-`wrangler.jsonc` sets `PRODUCTION=1`, which disables the local demo account should it ever exist in the database. Sign-in requests also pass Cloudflare's rate limiter (`AUTH_LIMITER`): 20 a minute per IP address and sign-in step, counted across all of Cloudflare's servers, after which the app answers "Too many attempts. Wait a minute and try again."
+`PRODUCTION=1` on the hosted server disables the local demo account should it ever exist in the database. Sign-in requests also pass a rate limiter (`AUTH_LIMITER`, `src/platform/rate-limit.js`): 20 a minute per IP address and sign-in step, after which the app answers "Too many attempts. Wait a minute and try again." It counts in each server instance's memory, alongside the per-account limits in `src/app.js`.
 
-**Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or an integration with GCash, Maya, GoTyme or MariBank. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a transfer in any of these apps or guarantee that an app shortcut opens the send screen; check the wallet app before recording a payment or handing over cash. Wallet account details and uploaded QR images are stored in D1 without encryption at rest. Do not use this app to hold funds or store sensitive credentials.
+**Important:** Ledgerly is a local/demo merchant system, not a regulated wallet or an integration with GCash, Maya, GoTyme or MariBank. Wallet balances are read from a screenshot with on-device OCR or entered manually, and the amount is saved only after the user confirms it; cash-in/cash-out records are created only after the user confirms them. Ledgerly cannot verify a transfer in any of these apps or guarantee that an app shortcut opens the send screen; check the wallet app before recording a payment or handing over cash. Wallet account details and uploaded QR images are stored in the database without encryption of Ledgerly's own. Do not use this app to hold funds or store sensitive credentials.
 
-## Moving to another Cloudflare account
+## Moving from Cloudflare (one time)
 
-Sign in to the destination account first (`npx wrangler login`), create a database there, and decide whether to carry the data across.
+Ledgerly ran on Cloudflare Workers with D1 databases until 2.16.3. To bring the data across:
 
-```bash
-# 1. from the current account: dump the tables to SQL
-npm run db:export            # writes .d1-export/ledgerly-data.sql
+1. Create the Turso databases (steps 1 and 2 of the deploy section, without `db:migrate`). Leave them **empty**: the move brings the schema too.
+2. Stop recording on the old site and the old APK: anything recorded there after the next step is not moved.
+3. Log in to the Cloudflare account (`npx wrangler login`), then:
 
-# 2. log in to the destination account, then
-npx wrangler d1 create ledgerly
-#    put the new database_id (and account_id) into wrangler.jsonc
+   ```bash
+   npm run move:from-cloudflare -- --env turso
+   ```
 
-# 3. apply the schema, then replay the data
-npm run db:migrate
-npx wrangler d1 execute ledgerly --remote --file=.d1-export/ledgerly-data.sql
+   It downloads both D1 databases in full (`wrangler d1 export`: every table, the schema, and the list of applied migrations) into `.d1-export/`, replays them into the Turso databases (refusing any that already has tables), prints each table's row count, and applies any newer migration. Compare the counts with the old site.
+4. `npm run deploy`, check the new address with `npm run smoke -- https://<new address>`, sign in, and look at a store.
+5. Build a new APK pointed at the new address (`mobile/README.md`) and install it over the old one.
+6. Then take the old Worker down in the Cloudflare dashboard, and delete `.d1-export/`: it holds password hashes and authenticator secrets. `wrangler` can then come out of `devDependencies`.
 
-# 4. deploy
-npm run deploy
-```
-
-The export is plain SQL built from the live tables, and its `DELETE FROM` lines replace existing rows, so replay it only into an empty or disposable database. It contains password hashes, authenticator secrets, session tokens, and recovery-code hashes: keep `.d1-export/` private (it is gitignored) and delete the file once the import succeeds.
-
-## Two accounts side by side
-
-`wrangler.secondary.jsonc` is a copy of the deployment config aimed at a second Cloudflare account, so both can run the same code without editing the original file.
-
-1. Log in to the second account (`npx wrangler login`), then `npx wrangler whoami` for its **Account ID**.
-2. `npx wrangler d1 create ledgerly` and copy the printed `database_id`.
-3. Put both values into `wrangler.secondary.jsonc`, replacing the placeholders.
-4. `npm run db:migrate:secondary` then `npm run deploy:secondary`.
-
-Neither account's secrets are stored in the repo; `wrangler.jsonc` stays pointed at the original account, so `npm run deploy` is unaffected. To copy data into the second account, replay an export with the secondary config:
-
-```bash
-npx wrangler d1 execute ledgerly --remote --config wrangler.secondary.jsonc --file=.d1-export/ledgerly-data.sql
-```
+Sign-in cookies belong to an address, so everyone signs in once at the new one. An installed web app (PWA) belongs to its address too: remove the old icon and install from the new address. Records an old installed app saved offline and has not synced yet go to the old server, so sync them before step 2.
 
 ## Wallets: GCash, Maya, GoTyme and MariBank
 
@@ -302,7 +285,7 @@ Choose **Service fees** on the dashboard (for the wallet shown), or **Wallets** 
 
 ## Reports
 
-Choose **From date** and **To date** to view an inclusive transaction date range. Dates and times are in Philippine time (UTC+8): timestamps are stored in UTC, and the server converts them for date filters, "today", and the CSV, so a cash-in at 1:30 AM is reported on that day. Set the Worker variable `UTC_OFFSET_MINUTES` to use another offset.
+Choose **From date** and **To date** to view an inclusive transaction date range. Dates and times are in Philippine time (UTC+8): timestamps are stored in UTC, and the server converts them for date filters, "today", and the CSV, so a cash-in at 1:30 AM is reported on that day. Set `UTC_OFFSET_MINUTES` to use another offset.
 
 Every record moves the wallet and the drawer in opposite directions, and the ledger shows both. **Cash-in** (the customer asks for wallet money): you send from the wallet, so its amount shows as **−**, and you collect cash, shown as **Cash +** (receipt + service fee). **Cash-out** (the customer sends you wallet money): the wallet amount shows as **+**, and the cash you hand over shows as **Cash −** (receipt − service fee). A **load** moves both like a cash-in. The totals show Cash-In sent, Cash-Out received, Load sent and Service fees, then **Wallet change** (cash-outs − cash-ins − loads − wallet fees), **Cash change** (the drawer over the range) and **Earnings** (service fees − wallet fees paid). The printed report has the same totals and a Wallet amount, Wallet fee, Service fee and Cash column for each record.
 
@@ -332,8 +315,9 @@ A phone that was signed in also opens offline on its last saved data, so recordi
 
 ## Free-plan notes
 
-- Workers Free: 100,000 requests/day and 10 ms of metered CPU per request. Password hashing uses native WebCrypto PBKDF2, which runs in the runtime's native crypto layer rather than metered JavaScript. Authenticator codes use native HMAC-SHA1 the same way. PBKDF2 is capped at 100,000 iterations because the Workers runtime rejects higher iteration counts at runtime, not at build time, so raising it makes every password check fail in production.
-- D1 Free: several million row reads per day and 5 GB storage. See https://developers.cloudflare.com/d1/platform/pricing/ for current limits.
-- Sign-in rate limiting uses Cloudflare's Rate Limiting binding (free on Workers Free), plus a stricter per-isolate count in Worker memory.
-- Cron triggers are free; the nightly backup reads every row once a night and writes one row per 600 KB of SQL.
-- The old SQLite file (`ledgerly.db`) is not used by this version and its data is not migrated automatically.
+Limits change; check each provider's pricing page.
+
+- **Netlify free:** 300 credits a month, a hard limit (December 2026). A production deploy costs 15, 10,000 requests cost 2, a GB of transfer costs 20, and an hour of function time at 1 GB costs 10. A small store uses a fraction of that, but if the credits run out every site on the Netlify team is paused until the next month, so do not deploy dozens of times a month, and look at **Usage** in the Netlify dashboard now and then. Commercial use is allowed. A function starts in well under a second when idle; the API's sign-in rate limiter counts per function instance.
+- **Turso free:** 5 GB of storage, 500 million row reads and 10 million row writes a month (October 2026). Turso is reported to archive a free database after 10 days with no activity; the nightly job uses both every day.
+- Password hashing uses native WebCrypto PBKDF2 with 100,000 iterations, the most Cloudflare allowed when the first accounts were made. Each hash records its own count, but `verifyPassword` refuses counts above 100,000, so raising `PBKDF2_ITERATIONS` means raising that limit in the same change.
+- The nightly backup reads every row once a night and writes one row per 600 KB of SQL.

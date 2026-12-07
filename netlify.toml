@@ -1,0 +1,9 @@
+# Netlify: public/ is served as it is (no build step), and the server code runs
+# as the functions in netlify/functions. Headers for public/ are in
+# public/_headers. scripts/deploy-netlify.mjs deploys from this computer.
+[build]
+  publish = "public"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

@@ -31,4 +31,4 @@ not a blob URL, so worker-src 'self' is enough.
 
 To upgrade, replace the files with the same paths from the new package versions
 and update this file. Keep the path versioned or shorten the /vendor/ cache
-lifetime in src/worker.js if the worker script's response headers need to change.
+lifetime in src/app.js if the server's response headers need to change.

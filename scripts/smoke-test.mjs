@@ -3,14 +3,15 @@
 // that every authenticated endpoint still rejects anonymous callers. It never
 // writes data, so it is safe to run against production after any deploy.
 //
-//   npm run smoke                          # production URL
-//   npm run smoke -- http://127.0.0.1:8787 # local dev server
+//   npm run smoke -- https://<your-app-address>   # the hosted server
+//   npm run smoke                                # local dev server (npm run dev)
+// LEDGERLY_URL can name the address instead of the argument.
 
 import { readFile } from "node:fs/promises";
 
-// package.json is saved with a UTF-8 BOM, which JSON.parse rejects.
+// A UTF-8 BOM, if an editor adds one to package.json, would break JSON.parse.
 const pkg = JSON.parse((await readFile(new URL("../package.json", import.meta.url), "utf8")).replace(/^\uFEFF/, ""));
-const base = (process.argv[2] || "https://ledgerly.marissebeulah.workers.dev").replace(/\/+$/, "");
+const base = (process.argv[2] || process.env.LEDGERLY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const TIMEOUT_MS = 15000;
 
 const results = [];
@@ -67,8 +68,8 @@ await expect("manifest is valid JSON", "/manifest.webmanifest", {}, response => 
   }
 });
 
-// Static files are served by Cloudflare with public/_headers; the API by the
-// Worker. Both must send the same security headers.
+// Pages, static files and the API all go through src/app.js, which adds the
+// security headers: each must send the same ones.
 const SECURITY_HEADERS = [
   "content-security-policy",
   "x-content-type-options",
@@ -88,7 +89,7 @@ for (const path of ["/", "/app.js", "/vendor/tesseract/tesseract.min.js"]) {
     if (response.status !== 200) return `HTTP ${response.status}`;
     if (!workerHeaders) return "no API headers to compare";
     const differs = SECURITY_HEADERS.filter(name => response.headers.get(name) !== workerHeaders.get(name));
-    return differs.length ? `differs from the API: ${differs.join(", ")} (keep public/_headers in step with src/worker.js)` : true;
+    return differs.length ? `differs from the API: ${differs.join(", ")} (see the headers middleware in src/app.js)` : true;
   });
 }
 
