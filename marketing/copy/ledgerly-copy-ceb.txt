@@ -1,0 +1,104 @@
+LEDGERLY COPY (Bisaya)
+
+
+== Headlines ==
+Matag cash-in, cash-out ug load, sakto ang rekord.
+Ibutang na ang calculator. Ang Ledgerly na ang mokuwenta sa fee.
+Ang ledger sa imong e-wallet outlet, naa na sa imong bulsa.
+
+
+== Mubo nga paghulagway ==
+Ang Ledgerly mao ang ledger para sa e-wallet outlet. Mokuwenta sa fee, mobasa sa resibo, ug mo-tally sa imong kaha. GCash, Maya, GoTyme ug MariBank. Libre sulod sa 7 ka adlaw.
+
+
+== Copy para sa website / page ==
+Kung naa kay cash-in / cash-out, tibuok adlaw ka nag-kuwenta: pila ang i-send, pila ang fee, pila dapat ang sulod sa kaha. Ang Ledgerly na ang mohimo ana nga kuwenta ug morekord sa matag transaksyon, sa cellphone nga gigamit na nimo.
+
+Unsaon pag-cash-in
+1. I-type ang cash nga gihatag sa customer ug pilia kung “apil na ang fee” o “dugang ang fee”. Ipakita sa Ledgerly kung pila gyud ang i-send. (₱1,000 nga apil na ang fee: i-send ang ₱980, imo ang ₱20.)
+2. I-tap ang Open GCash ug i-send sama sa naandan.
+3. I-add ang screenshot sa resibo. Basahon sa Ledgerly ang amount ug reference number, susihon kung tugma, ug i-record ang transaksyon.
+
+Unsa ang mahimo niini
+• Upat ka wallet, usa ra ka app: GCash, Maya, GoTyme ug MariBank. Matag usa naay kaugalingong balance, QR ug fee.
+• Ikaw ang magbuot sa fee: I-set ang fee matag kantidad sa matag wallet, pananglitan ₱10 hangtod ₱500, ₱20 hangtod ₱1,000, ug 2% kung labaw pa.
+• Basahon ang resibo sa imong phone: Diha mismo sa imong device basahon ang screenshot. Dili kini i-upload.
+• Walay dobleng rekord: Dili ma-record kaduha ang parehas nga reference number.
+• Apil ang load: Basahon ang promo, kantidad ug convenience fee gikan sa resibo sa load.
+• Shift sa kaha: Sugdi sa imong panimulang cash. Inig sira, makita dayon kung sobra o kulang.
+• Report sa bisan unsang petsa: Kita, cash ug wallet totals. I-print o i-export sa CSV para sa Excel.
+• Para sa naay cashier: I-invite sila gamit ang code. Sila ang mo-record; ikaw ang naghupot sa fee ug settings.
+• Mogana bisan walay signal: Padayon lang og record bisan offline. Mo-sync ra kini inig balik sa internet.
+• Ma-install sama sa app: Sa Android ug iPhone, diretso gikan sa browser. Dili na kinahanglan ang app store.
+• Protektado nga sign-in: Password ug authenticator code. Dili gyud pangayoon sa Ledgerly ang imong MPIN.
+
+Presyo
+Libre sa unang 7 ka adlaw
+Monthly: ₱1,500
+Annual: ₱16,200 (tipid 10%)
+Lifetime: ₱25,000, kausa ra bayran
+Walay auto-renew: mobayad ka ra kung ikaw mismo ang mo-renew.
+
+Mga pangutana
+Ang Ledgerly ba ang naghupot sa akong kwarta?
+Dili. Naa gihapon sa imong GCash, Maya o laing wallet ang imong kwarta. Rekord ra ang gihuptan sa Ledgerly.
+
+Kinahanglan ba nako ihatag ang akong MPIN?
+Dili gyud. Sa sulod ra sa GCash nimo i-type ang MPIN.
+
+Unsaon kung mawad-an og signal?
+Padayon lang og record. Mo-upload ang tanan inig balik sa internet.
+
+
+== Facebook post ==
+Naa kay GCash cash-in / cash-out? Ilha ang Ledgerly.
+
+✅ Mosulti kung pila gyud ang i-send, apil man o dugang ang fee
+✅ Mobasa sa GCash receipt ug mo-record para nimo
+✅ Dili motugot nga ma-record kaduha ang parehas nga resibo
+✅ Mo-tally sa kaha matag shift, mahibaw-an dayon kung sobra o kulang
+✅ Para sa GCash, Maya, GoTyme ug MariBank
+
+Wala nay calculator, wala nay notebook. Cellphone ra nimo.
+
+Sulayi og libre sulod sa 7 ka adlaw. I-message lang mi aron makasugod ka.
+
+
+== Caption sa Reels / TikTok ==
+Cash-in, cash-out ug load: kuwentado, narekord, ug tally ang kaha. Sulayi ang Ledgerly og libre sulod sa 7 ka adlaw.
+
+#Ledgerly #CashInCashOut #EwalletOutlet #SariSariStore #NegosyoPH #ELoad
+
+
+== Captions sa video ==
+0:00  Luwas nga pag-sign in gamit ang authenticator code
+0:09  Tanang wallet, balance ug shift nimo, naa sa usa ka screen
+0:15  Cash-in: ibutang ang cash, tubaga ang “Apil na ang fee?” ug ang Ledgerly na ang mosulti pila ang i-send
+0:29  I-add ang GCash receipt. Ang Ledgerly na ang mobasa sa amount ug reference
+0:40  Na-record na, naay resibo nga ma-print
+0:47  Cash-out: ipakita ang imong QR, dayon i-add ang nadawat nga receipt
+0:55  Nagbaligya og load? Parehas ra ka sayon i-record
+1:00  GCash, Maya, GoTyme ug MariBank, tanan sa usa ka app
+1:06  Kita, cash ug wallet totals karong adlawa, andam i-print o i-export
+1:15  Isira ang shift ug makita dayon kung sakto ang sulod sa kaha
+1:24  End card: Matag cash-in, cash-out ug load, sakto ang rekord. Sulayi og libre sulod sa 7 ka adlaw.
+
+
+== Mga snapshot ==
+snapshots/ledgerly-02-dashboard.jpg: Wallet, balance ug shift, makita dayon
+snapshots/ledgerly-04-cash-in-calculator.jpg: Apil o dugang ang fee? Ang Ledgerly ang mokuwenta
+snapshots/ledgerly-05-cash-in-review.jpg: Basahon ang amount ug reference sa resibo
+snapshots/ledgerly-06-cash-in-review-bottom.jpg: Susiha ang detalye, dayon i-record
+snapshots/ledgerly-07-cash-in-recorded.jpg: Na-record na, naay resibo nga ma-print
+snapshots/ledgerly-08-cash-out-qr.jpg: Cash-out: i-scan sa customer ang imong QR
+snapshots/ledgerly-09-load.jpg: Baligya sa load, i-record gikan sa resibo
+snapshots/ledgerly-10-dashboard-maya.jpg: Balhin-balhin sa GCash, Maya, GoTyme ug MariBank
+snapshots/ledgerly-11-ledger.jpg: Kita, cash ug wallet totals sa bisan unsang petsa
+snapshots/ledgerly-12-ledger-list.jpg: Makita sa matag rekord asa naadto ang kwarta
+snapshots/ledgerly-13-close-shift.jpg: Isira ang shift: tally ang kaha
+snapshots/ledgerly-03-dashboard-shift.jpg: Fee ug volume karong adlawa, naa sa dashboard
+snapshots/ledgerly-01-sign-in.jpg: Protektado nga sign-in
+
+
+== Pahibalo ==
+Ang Ledgerly usa ka independent nga app para sa pag-rekord. Dili kini kauban, gi-endorso, o konektado sa GCash, Maya, GoTyme o MariBank. Dili mohupot o mobalhin og kwarta ang Ledgerly.

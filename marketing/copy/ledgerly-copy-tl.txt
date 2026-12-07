@@ -1,0 +1,104 @@
+LEDGERLY COPY (Tagalog)
+
+
+== Headlines ==
+Bawat cash-in, cash-out at load, tama ang tala.
+Itabi na ang calculator. Ledgerly na ang magkukuwenta ng fee.
+Ang ledger ng e-wallet outlet mo, nasa bulsa mo na.
+
+
+== Maikling paglalarawan ==
+Ang Ledgerly ang ledger para sa e-wallet outlet. Kinukuwenta nito ang fee, binabasa ang resibo, at tinatally ang kaha mo. GCash, Maya, GoTyme at MariBank. Libre sa loob ng 7 araw.
+
+
+== Copy para sa website / page ==
+Kapag may cash-in / cash-out ka, buong araw kang nagkukuwenta: magkano ang ise-send, magkano ang fee, magkano dapat ang laman ng kaha. Ang Ledgerly na ang gagawa ng kuwentang iyan at magtatala ng bawat transaksyon, sa cellphone na gamit mo na.
+
+Paano gumagana ang cash-in
+1. I-type ang cash na inabot ng customer at piliin kung “kasama na ang fee” o “dagdag ang fee”. Ipapakita ng Ledgerly kung magkano eksakto ang ise-send. (₱1,000 na kasama na ang fee: mag-send ng ₱980, sa iyo ang ₱20.)
+2. I-tap ang Open GCash at mag-send gaya ng dati.
+3. I-add ang screenshot ng resibo. Babasahin ng Ledgerly ang amount at reference number, titingnan kung tugma, at itatala ang transaksyon.
+
+Ano ang kaya nito
+• Apat na wallet, iisang app: GCash, Maya, GoTyme at MariBank. May sariling balance, QR at fee ang bawat isa.
+• Ikaw ang bahala sa fee: Mag-set ng fee kada halaga sa bawat wallet, halimbawa ₱10 hanggang ₱500, ₱20 hanggang ₱1,000, at 2% kapag lampas doon.
+• Binabasa ang resibo sa phone mo: Sa mismong device mo binabasa ang screenshot. Hindi ito ina-upload.
+• Walang dobleng tala: Hindi puwedeng maitala nang dalawang beses ang parehong reference number.
+• Pati load: Binabasa ang promo, halaga at convenience fee mula sa resibo ng load.
+• Shift ng kaha: Magsimula sa panimulang cash. Pagsara mo, makikita agad kung sobra o kulang.
+• Report sa kahit anong petsa: Kita, cash at wallet totals. I-print o i-export sa CSV para sa Excel.
+• Para sa may cashier: I-invite sila gamit ang code. Sila ang magtatala; ikaw ang may hawak ng fee at settings.
+• Gumagana kahit walang signal: Tuloy lang ang pagtatala offline. Kusa itong magsi-sync pagbalik ng internet.
+• Naii-install na parang app: Sa Android at iPhone, diretso mula sa browser. Hindi na kailangan ng app store.
+• Protektadong sign-in: Password at authenticator code. Hindi kailanman hihingin ng Ledgerly ang MPIN mo.
+
+Presyo
+Libre sa unang 7 araw
+Monthly: ₱1,500
+Annual: ₱16,200 (tipid 10%)
+Lifetime: ₱25,000, isang bayad lang
+Walang auto-renew: magbabayad ka lang kapag ikaw mismo ang nag-renew.
+
+Mga tanong
+Hawak ba ng Ledgerly ang pera ko?
+Hindi. Nasa GCash, Maya o ibang wallet mo pa rin ang pera mo. Tala lang ang hawak ng Ledgerly.
+
+Kailangan ko bang ibigay ang MPIN ko?
+Hindi kailanman. Sa loob lang ng GCash mo ita-type ang MPIN.
+
+Paano kung mawalan ng signal?
+Tuloy lang ang pagtatala. Mag-a-upload ang lahat pagbalik ng internet.
+
+
+== Facebook post ==
+May GCash cash-in / cash-out ka ba? Kilalanin ang Ledgerly.
+
+✅ Sinasabi kung magkano eksakto ang ise-send, kasama man o dagdag ang fee
+✅ Binabasa ang GCash receipt at itinatala para sa iyo
+✅ Hindi papayag na maitala nang dalawang beses ang parehong resibo
+✅ Tinatally ang kaha kada shift, kaya alam mo agad kung sobra o kulang
+✅ Para sa GCash, Maya, GoTyme at MariBank
+
+Wala nang calculator, wala nang notebook. Cellphone mo lang.
+
+Subukan nang libre sa loob ng 7 araw. Mag-message lang sa amin para makapagsimula.
+
+
+== Caption sa Reels / TikTok ==
+Cash-in, cash-out at load: kuwentado, nakatala, at tally ang kaha. Subukan ang Ledgerly nang libre sa loob ng 7 araw.
+
+#Ledgerly #CashInCashOut #EwalletOutlet #SariSariStore #NegosyoPH #ELoad
+
+
+== Captions ng video ==
+0:00  Ligtas na pag-sign in gamit ang authenticator code
+0:09  Lahat ng wallet, balance at shift mo, nasa iisang screen
+0:15  Cash-in: ilagay ang cash, sagutin ang “Kasama na ang fee?” at sasabihin ng Ledgerly kung magkano ang ise-send
+0:29  I-add ang GCash receipt. Ledgerly na ang babasa ng amount at reference
+0:40  Nakatala na, may resibong puwedeng i-print
+0:47  Cash-out: ipakita ang QR mo, tapos i-add ang natanggap na receipt
+0:55  Nagbebenta ng load? Ganoon din kadaling itala
+1:00  GCash, Maya, GoTyme at MariBank, lahat sa iisang app
+1:06  Kita, cash at wallet totals ngayong araw, handang i-print o i-export
+1:15  Isara ang shift at makita agad kung tama ang laman ng kaha
+1:24  End card: Bawat cash-in, cash-out at load, tama ang tala. Subukan nang libre sa 7 araw.
+
+
+== Mga snapshot ==
+snapshots/ledgerly-02-dashboard.jpg: Wallet, balance at shift, kita agad
+snapshots/ledgerly-04-cash-in-calculator.jpg: Kasama o dagdag ang fee? Ledgerly ang magkukuwenta
+snapshots/ledgerly-05-cash-in-review.jpg: Binabasa ang amount at reference sa resibo
+snapshots/ledgerly-06-cash-in-review-bottom.jpg: I-check ang detalye, saka itala
+snapshots/ledgerly-07-cash-in-recorded.jpg: Nakatala na, may resibong mapi-print
+snapshots/ledgerly-08-cash-out-qr.jpg: Cash-out: i-scan ng customer ang QR mo
+snapshots/ledgerly-09-load.jpg: Benta ng load, itinatala mula sa resibo
+snapshots/ledgerly-10-dashboard-maya.jpg: Lipat-lipat sa GCash, Maya, GoTyme at MariBank
+snapshots/ledgerly-11-ledger.jpg: Kita, cash at wallet totals sa kahit anong petsa
+snapshots/ledgerly-12-ledger-list.jpg: Kita sa bawat tala kung saan napunta ang pera
+snapshots/ledgerly-13-close-shift.jpg: Isara ang shift: tally ang kaha
+snapshots/ledgerly-03-dashboard-shift.jpg: Fee at volume ngayong araw, nasa dashboard
+snapshots/ledgerly-01-sign-in.jpg: Protektadong sign-in
+
+
+== Paalala ==
+Ang Ledgerly ay isang independent na app para sa pagtatala. Hindi ito kaanib, inendorso, o konektado sa GCash, Maya, GoTyme o MariBank. Hindi humahawak o naglilipat ng pera ang Ledgerly.
