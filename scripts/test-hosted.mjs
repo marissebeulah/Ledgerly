@@ -10,7 +10,7 @@
 //   npm run test:hosted
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -74,7 +74,8 @@ try {
   const { stdout: migrateOutput } = await run(process.execPath, ["scripts/db-migrate.mjs"], {
     env: { ...process.env, LEDGERLY_DB_URL: mainUrl, LEDGERLY_DB_TOKEN: "main-token" }
   });
-  check("npm run db:migrate applies every migration over the Turso protocol", /11 migration\(s\) applied/.test(migrateOutput), migrateOutput);
+  const migrationCount = readdirSync("migrations").filter(name => /^\d+_.*\.sql$/.test(name)).length;
+  check("npm run db:migrate applies every migration over the Turso protocol", migrateOutput.includes(`${migrationCount} migration(s) applied`), migrateOutput);
   await runSqlFile(new D1Database(new HranaEngine(mainUrl, "main-token")), readFileSync("seed/demo.sql", "utf8"));
 
   // The site's environment variables, as Netlify gives them to functions.

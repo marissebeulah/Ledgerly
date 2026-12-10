@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.16.3";
+const APP_VERSION = "2.18.0";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -219,7 +219,6 @@ const state = {
   cashInPlan: null,
   offline: false,
   hideBalances: false,
-  pendingSignupEmail: "",
   user: null,
   wallet: null,
   wallets: [],
@@ -349,12 +348,6 @@ function dashboardView() {
       </section>
 
       <div id="installCardSlot" data-where="dashboard">${installCardHtml("dashboard")}</div>
-
-      <section class="security-strip" id="securityStrip" hidden>
-        <div class="security-strip-icon" id="securityStripIcon">${icon("verified_user")}</div>
-        <div class="security-strip-copy"><strong>Sign-in protection</strong><span id="securityStripText">Checking your security settings…</span></div>
-        <button class="text-button" id="securityStripButton">Manage ›</button>
-      </section>
 
       <section class="ledger-preview">
         <div class="section-title"><h3>Recent Ledger</h3><button class="text-button" data-go="ledger">View Full ›</button></div>
@@ -706,7 +699,6 @@ function bindView(view) {
       eyeToggle.setAttribute("aria-label", state.hideBalances ? "Show balance" : "Hide balance");
       eyeToggle.innerHTML = `${icon(state.hideBalances ? "visibility_off" : "visibility")}`;
     });
-    document.getElementById("securityStripButton")?.addEventListener("click", openAccountCenter);
     wireInstallCard();
     document.getElementById("showWalletQrButton")?.addEventListener("click", openWalletQr);
     document.getElementById("syncBalanceButton")?.addEventListener("click", openBalanceSync);
@@ -715,44 +707,12 @@ function bindView(view) {
     document.getElementById("setupWalletButton")?.addEventListener("click", openWalletSettings);
     document.getElementById("teamButton")?.addEventListener("click", openTeam);
     document.getElementById("shiftHistoryButton")?.addEventListener("click", openShiftHistory);
-    loadSecurityStatus();
   }
 
   if (view === "cash-in") bindCashIn();
   if (view === "cash-out") bindCashOut();
   if (view === "load") bindLoad();
   if (view === "ledger") bindLedger();
-}
-
-function paintSecurityStrip(level, message) {
-  const strip = document.getElementById("securityStrip");
-  if (!strip) return;
-  // The strip only appears when something needs attention.
-  strip.hidden = level === "ok";
-  strip.classList.remove("ok", "warn", "critical");
-  strip.classList.add(level);
-  const iconElement = document.getElementById("securityStripIcon");
-  if (iconElement) iconElement.innerHTML = icon(level === "ok" ? "verified_user" : "warning");
-  const text = document.getElementById("securityStripText");
-  if (text) text.textContent = message;
-}
-
-async function loadSecurityStatus() {
-  if (!document.getElementById("securityStripText") || state.offline) return;
-  if (!state.user?.twoFactorEnabled) {
-    paintSecurityStrip("warn", "No authenticator app set up");
-    return;
-  }
-  try {
-    const response = await fetch("/api/me/recovery-codes");
-    const data = response.ok ? await response.json() : null;
-    const remaining = data && typeof data.recoveryCodesRemaining === "number" ? data.recoveryCodesRemaining : null;
-    if (remaining === null) return paintSecurityStrip("ok", "Authenticator on");
-    if (remaining === 0) return paintSecurityStrip("critical", "No backup codes left · regenerate");
-    paintSecurityStrip(remaining <= 2 ? "warn" : "ok", `Authenticator on · ${remaining} code${remaining === 1 ? "" : "s"} left`);
-  } catch {
-    paintSecurityStrip("ok", "Authenticator on");
-  }
 }
 
 function paintDashboard(data) {
@@ -3087,7 +3047,7 @@ async function openShiftHistory() {
 async function openTeam() {
   openModal(`
     <div class="sheet-header"><div><h3>Team</h3><span class="eyebrow">Cashiers share this store’s wallets</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <p class="auth-help" style="margin-top:0">Each cashier signs in with their own email, password and authenticator. They record cash-ins and cash-outs on the same wallets and ledger; only you can change the wallets, QR codes, fees and team.</p>
+    <p class="auth-help" style="margin-top:0">Each cashier signs in with their own email and password, plus a code emailed to them. They record cash-ins and cash-outs on the same wallets and ledger; only you can change the wallets, QR codes, fees and team.</p>
     <div id="teamMembers"><div class="demo-login">Loading team…</div></div>
     <div class="section-title" style="margin:14px 0 8px"><h3>Invite a cashier</h3></div>
     <div id="inviteResult"></div>
@@ -3418,7 +3378,7 @@ function showRegistration() {
     <div class="login-brand"><div class="brand-mark">L</div><h1>Ledgerly</h1></div>
     <form class="login-card card" id="registrationForm">
       <h2>Create your account</h2>
-      <p class="auth-help">You’ll link a free authenticator app next. No SMS and no paid service is involved.</p>
+      <p class="auth-help">Ledgerly emails you a code next to confirm your address. Every sign-in also asks for a code sent to this email.</p>
       <div class="field"><label for="registerName">Full name</label><div class="input-wrap">${icon("person")}<input id="registerName" autocomplete="name" maxlength="80" required></div></div>
       <div class="field"><label for="registerEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="registerEmail" type="email" autocomplete="email" required></div></div>
       <div class="field"><label for="registerPhone">Mobile number (optional)</label><div class="input-wrap">${icon("phone_iphone")}<input id="registerPhone" type="tel" autocomplete="tel" placeholder="09xx xxx xxxx or +63…"></div></div>
@@ -3427,7 +3387,7 @@ function showRegistration() {
       <div class="field"><label for="registerInvite">Store invite code (cashiers only)</label><div class="input-wrap">${icon("manage_accounts")}<input id="registerInvite" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX"></div><small>Joining a store? Enter the code from the store owner. Leave it empty to start your own store.</small></div>
       <p class="auth-help legal-links">By creating an account you agree to the <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
       <p class="login-error" id="registerError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="registerButton">${icon("qr_code_2")} Continue to authenticator setup</button>
+      <button class="button primary" type="submit" id="registerButton">${icon("mail")} Email me a code</button>
       <button class="text-button auth-switch" type="button" id="backToLogin">Already have an account? Sign in</button>
     </form>
   </div>`;
@@ -3457,8 +3417,7 @@ function showRegistration() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not start account registration.");
-      state.pendingSignupEmail = document.getElementById("registerEmail").value.trim().toLowerCase();
-      showTotpEnrollment(data.secret, data.otpauthUri, data.recoveryCodes, { emailRequired: Boolean(data.emailVerificationRequired) });
+      showSignupEmailCode(data.email);
     } catch (registrationError) {
       error.textContent = registrationError.message;
     } finally {
@@ -3467,43 +3426,28 @@ function showRegistration() {
   });
 }
 
-function showTotpEnrollment(secret, uri, recoveryCodes, { emailRequired = false } = {}) {
+// Step two of a new account: the code Ledgerly emailed to the address.
+function showSignupEmailCode(email) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
-    <div class="login-brand"><div class="brand-mark">L</div><h1>Set up your code</h1></div>
-    <form class="login-card card" id="enrollmentForm">
-      <p class="auth-help">Scan this with Google Authenticator, Authy, Microsoft Authenticator, or any TOTP app, then enter the 6-digit code it shows.</p>
-      <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
-      <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong id="totpSecret">${escapeHtml(secret)}</strong></div>
-      ${recoveryCodes && recoveryCodes.length ? `<div class="recovery-panel"><strong>Backup recovery codes</strong><p>Save these somewhere private. Each one signs you in once if you lose your authenticator app.</p><ul class="recovery-codes">${recoveryCodes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>` : ""}
-      ${emailRequired ? `<div class="field"><label for="enrollmentEmailCode">Code from your email</label><div class="input-wrap">${icon("mail")}<input id="enrollmentEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" required></div><small>Ledgerly sent an 8-digit code to <b>${escapeHtml(state.pendingSignupEmail)}</b>. Not there? Check spam, or <button class="text-button" type="button" id="resendEmailCode">send a new code</button>.</small></div>` : ""}
-      <div class="field"><label for="enrollmentCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="enrollmentCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
-      <p class="login-error" id="enrollmentError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="enrollmentButton">${icon("verified_user")} Verify and create account</button>
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Check your email</h1></div>
+    <form class="login-card card" id="signupCodeForm">
+      <p class="auth-help">Ledgerly sent a 6-digit code to <strong>${escapeHtml(email)}</strong>. Enter it to confirm the address and create your account. It works for 15 minutes; check spam if you do not see it.</p>
+      <div class="field"><label for="signupCode">Code from your email</label><div class="input-wrap">${icon("mail")}<input id="signupCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required></div></div>
+      <p class="login-error" id="signupCodeError" aria-live="polite"></p>
+      <button class="button primary" type="submit" id="signupCodeButton">${icon("verified_user")} Confirm and create account</button>
+      <button class="text-button auth-switch" type="button" id="signupCodeResend">Send a new code</button>
       <button class="text-button auth-switch" type="button" id="restartRegistration">Back to registration</button>
     </form>
   </div>`;
-  const qrContainer = document.getElementById("totpQr");
-  if (qrContainer && window.QRCode && uri) {
-    try {
-      new window.QRCode(qrContainer, {
-        text: uri,
-        width: 168,
-        height: 168,
-        correctLevel: window.QRCode.CorrectLevel.M
-      });
-    } catch (qrError) {
-      console.error("QR render failed", qrError);
-    }
-  }
   document.getElementById("restartRegistration").addEventListener("click", showRegistration);
-  document.getElementById("resendEmailCode")?.addEventListener("click", async () => {
-    const error = document.getElementById("enrollmentError");
+  document.getElementById("signupCodeResend").addEventListener("click", async () => {
+    const error = document.getElementById("signupCodeError");
     try {
       const response = await fetch("/api/auth/register/resend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: state.pendingSignupEmail })
+        body: JSON.stringify({ email })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not send a new code.");
@@ -3513,25 +3457,20 @@ function showTotpEnrollment(secret, uri, recoveryCodes, { emailRequired = false 
       error.textContent = resendError.message;
     }
   });
-  document.getElementById("enrollmentForm").addEventListener("submit", async event => {
+  document.getElementById("signupCodeForm").addEventListener("submit", async event => {
     event.preventDefault();
-    const button = document.getElementById("enrollmentButton");
-    const error = document.getElementById("enrollmentError");
+    const button = document.getElementById("signupCodeButton");
+    const error = document.getElementById("signupCodeError");
     button.disabled = true;
     error.textContent = "";
     try {
       const response = await fetch("/api/auth/register/confirm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: state.pendingSignupEmail,
-          code: document.getElementById("enrollmentCode").value,
-          emailCode: document.getElementById("enrollmentEmailCode")?.value || ""
-        })
+        body: JSON.stringify({ email, code: document.getElementById("signupCode").value })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not confirm the authenticator setup.");
-      state.pendingSignupEmail = "";
+      if (!response.ok) throw new Error(data.error || "Could not confirm the code.");
       openAuthenticatedApp(data);
     } catch (verificationError) {
       error.textContent = verificationError.message;
@@ -3541,21 +3480,40 @@ function showTotpEnrollment(secret, uri, recoveryCodes, { emailRequired = false 
   });
 }
 
+// Step two of signing in: the code Ledgerly emailed after the password.
+// "Send a new code" repeats step one, which emails a new code at most once a
+// minute.
 function showSignInVerification(email, password) {
   document.querySelector(".app-shell").classList.add("signed-out");
   app.innerHTML = `<div class="login-page view-enter">
-    <div class="login-brand"><div class="brand-mark">L</div><h1>Confirm it’s you</h1></div>
+    <div class="login-brand"><div class="brand-mark">L</div><h1>Check your email</h1></div>
     <form class="login-card card" id="loginVerificationForm">
-      <p class="auth-help">Enter the current 6-digit code from the authenticator app you set up for <strong>${escapeHtml(email)}</strong>.</p>
-      <div class="field"><label for="loginVerificationCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="loginVerificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
+      <p class="auth-help">Ledgerly sent a 6-digit sign-in code to <strong>${escapeHtml(email)}</strong>. It works for 15 minutes; check spam if you do not see it.</p>
+      <div class="field"><label for="loginVerificationCode">Code from your email</label><div class="input-wrap">${icon("mail")}<input id="loginVerificationCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required></div></div>
       <p class="login-error" id="loginVerificationError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="completeLoginButton">${icon("verified_user")} Verify and sign in</button>
-      <button class="text-button auth-switch" type="button" id="useRecoveryCode">Use a recovery code instead</button>
+      <button class="text-button auth-switch" type="button" id="resendLoginCode">Send a new code</button>
       <button class="text-button auth-switch" type="button" id="cancelLoginVerification">Back to sign in</button>
     </form>
   </div>`;
   document.getElementById("cancelLoginVerification").addEventListener("click", showLogin);
-  document.getElementById("useRecoveryCode").addEventListener("click", () => showRecoveryLogin(email, password));
+  document.getElementById("resendLoginCode").addEventListener("click", async () => {
+    const error = document.getElementById("loginVerificationError");
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not send a new code.");
+      if (data.codeSent === false) throw new Error("A code was sent less than a minute ago. Check your email, or wait a minute.");
+      error.textContent = "";
+      showToast("New code sent. Use the latest email.");
+    } catch (resendError) {
+      error.textContent = resendError.message;
+    }
+  });
   document.getElementById("loginVerificationForm").addEventListener("submit", async event => {
     event.preventDefault();
     const button = document.getElementById("completeLoginButton");
@@ -3574,126 +3532,6 @@ function showSignInVerification(email, password) {
     } catch (verificationError) {
       error.textContent = verificationError.message;
     } finally {
-      button.disabled = false;
-    }
-  });
-}
-
-function showRecoveryLogin(email, password) {
-  document.querySelector(".app-shell").classList.add("signed-out");
-  app.innerHTML = `<div class="login-page view-enter">
-    <div class="login-brand"><div class="brand-mark">L</div><h1>Use a recovery code</h1></div>
-    <form class="login-card card" id="recoveryForm">
-      <p class="auth-help">Enter one of the backup codes you saved when you set up <strong>${escapeHtml(email)}</strong>. Each code works once.</p>
-      <div class="field"><label for="recoveryCodeInput">Recovery code</label><div class="input-wrap">${icon("password")}<input id="recoveryCodeInput" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX" required></div></div>
-      <p class="login-error" id="recoveryError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="recoveryButton">${icon("login")} Sign in with recovery code</button>
-      <button class="text-button auth-switch" type="button" id="backToAuthenticator">Back to authenticator code</button>
-    </form>
-  </div>`;
-  document.getElementById("backToAuthenticator").addEventListener("click", () => showSignInVerification(email, password));
-  document.getElementById("recoveryForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const button = document.getElementById("recoveryButton");
-    const error = document.getElementById("recoveryError");
-    button.disabled = true;
-    error.textContent = "";
-    try {
-      const response = await fetch("/api/auth/login/recovery", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, code: document.getElementById("recoveryCodeInput").value })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Recovery sign-in failed.");
-      const remaining = data.recoveryCodesRemaining;
-      delete data.recoveryCodesRemaining;
-      openAuthenticatedApp(data);
-      if (typeof remaining === "number") {
-        showToast(remaining > 0 ? `Recovery code used. ${remaining} left.` : "All recovery codes are used. Add new ones from your account menu.");
-      }
-    } catch (recoveryError) {
-      error.textContent = recoveryError.message;
-    } finally {
-      button.disabled = false;
-    }
-  });
-}
-
-function openTwoFactorReset() {
-  openModal(`
-    <div class="sheet-header"><div><h3>Replace authenticator app</h3><span class="eyebrow">For a new phone</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <form id="resetTwoFactorForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
-      <p class="auth-help">Confirm your password to start a new authenticator setup. New backup codes are issued now; the entry already in your app keeps working until you confirm the new one, and other devices are then signed out.</p>
-      <div class="field"><label for="resetPassword">Password</label><div class="input-wrap">${icon("lock")}<input id="resetPassword" type="password" autocomplete="current-password" required></div></div>
-      <p class="login-error" id="resetTwoFactorError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="resetTwoFactorSubmit">${icon("sync")} Start new setup</button>
-    </form>
-  `);
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelector("#resetTwoFactorForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const error = document.getElementById("resetTwoFactorError");
-    const button = document.getElementById("resetTwoFactorSubmit");
-    button.disabled = true;
-    error.textContent = "";
-    try {
-      const response = await fetch("/api/me/two-factor/reset", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: document.getElementById("resetPassword").value })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not start a new authenticator setup.");
-      showTwoFactorEnrollment(data.secret, data.otpauthUri, data.recoveryCodes);
-    } catch (resetError) {
-      error.textContent = resetError.message;
-      button.disabled = false;
-    }
-  });
-}
-
-function showTwoFactorEnrollment(secret, uri, recoveryCodes) {
-  openModal(`
-    <div class="sheet-header"><div><h3>Scan the new code</h3><span class="eyebrow">New authenticator</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
-    <p class="auth-help">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
-    <div id="totpQr" style="display:flex;justify-content:center;padding:8px 0"></div>
-    <div class="demo-login" style="word-break:break-all">Can’t scan? Enter this key manually: <strong>${escapeHtml(secret)}</strong></div>
-    <form id="confirmTwoFactorForm" style="margin-top:12px">
-      <div class="field"><label for="confirmTwoFactorCode">Authenticator code</label><div class="input-wrap">${icon("password")}<input id="confirmTwoFactorCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div></div>
-      <p class="login-error" id="confirmTwoFactorError" aria-live="polite"></p>
-      <button class="button primary" type="submit" id="confirmTwoFactorButton" style="width:100%">${icon("verified_user")} Activate new app</button>
-    </form>
-    ${recoveryCodes && recoveryCodes.length ? `<div class="recovery-panel"><strong>New backup recovery codes</strong><p>Save these; the previous codes no longer work.</p><ul class="recovery-codes">${recoveryCodes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>` : ""}
-  `);
-  const qrContainer = document.getElementById("totpQr");
-  if (qrContainer && window.QRCode && uri) {
-    try {
-      new window.QRCode(qrContainer, { text: uri, width: 160, height: 160, correctLevel: window.QRCode.CorrectLevel.M });
-    } catch (qrError) {
-      console.error("QR render failed", qrError);
-    }
-  }
-  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
-  bottomSheet.querySelector("#confirmTwoFactorForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const button = document.getElementById("confirmTwoFactorButton");
-    const error = document.getElementById("confirmTwoFactorError");
-    button.disabled = true;
-    error.textContent = "";
-    try {
-      const response = await fetch("/api/me/two-factor/confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: document.getElementById("confirmTwoFactorCode").value })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not activate the new authenticator.");
-      state.user = data;
-      closeModal();
-      showToast("Authenticator app replaced");
-    } catch (confirmError) {
-      error.textContent = confirmError.message;
       button.disabled = false;
     }
   });
@@ -3912,18 +3750,15 @@ async function openAccountCenter() {
       <div class="avatar" style="width:48px;height:48px">${escapeHtml((state.user?.name || "M").charAt(0))}</div>
       <div><strong>${escapeHtml(state.user?.name || "Cashier")}</strong><span>${escapeHtml(state.user?.email || "")}</span><span>${escapeHtml(state.user?.phoneMasked || "No phone on file")}</span><span>${isOwner() ? "Store owner" : "Cashier"}${wallet?.displayName ? ` · ${escapeHtml(wallet.displayName)}` : ""}</span></div>
     </div>
-    <div class="security-status ${state.user?.twoFactorEnabled ? "verified" : ""}">
-      ${icon(state.user?.twoFactorEnabled ? "verified_user" : "pending")}
-      <span>${state.user?.twoFactorEnabled ? "Authenticator app enabled" : "Authenticator app not set up"}</span>
+    <div class="security-status verified">
+      ${icon("verified_user")}
+      <span>Sign-in codes go to ${escapeHtml(state.user?.email || "your email")}</span>
     </div>
     <div class="account-security-actions">
       <button class="button" id="editProfileButton">${icon("manage_accounts")} Edit profile</button>
       <button class="button" id="changePasswordButton">${icon("lock_reset")} Change password</button>
-      <button class="button" id="recoveryCodesButton" style="grid-column:1/-1">${icon("verified_user")} Backup recovery codes</button>
-      <button class="button" id="resetTwoFactorButton" style="grid-column:1/-1">${icon("sync")} Replace authenticator app</button>
     </div>
-    <div id="recoveryCodesPanel"></div>
-    <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; a 6-digit code from your authenticator app protects sign-ins.</p>
+    <p class="auth-help">Passwords are stored as secure hashes and can’t be viewed. Email is your sign-in ID; every sign-in also needs a 6-digit code emailed to it.</p>
     <button class="button" style="width:100%;margin-top:12px" id="plansFromCenter">${icon("payments")} Plan & billing</button>
     ${state.user?.isAdmin ? `<button class="button" style="width:100%;margin-top:8px" id="adminFromCenter">${icon("hub")} Ledgerly admin</button>` : ""}
     <p class="auth-help app-version legal-links">Ledgerly ${APP_VERSION} · <a href="/terms" target="_blank" rel="noopener">Terms</a> · <a href="/privacy" target="_blank" rel="noopener">Privacy</a></p>
@@ -3943,30 +3778,6 @@ async function openAccountCenter() {
   bottomSheet.querySelector("#shiftsFromCenter").addEventListener("click", openShiftHistory);
   bottomSheet.querySelector("#plansFromCenter").addEventListener("click", openPlans);
   bottomSheet.querySelector("#adminFromCenter")?.addEventListener("click", () => openAdmin());
-  bottomSheet.querySelector("#recoveryCodesButton").addEventListener("click", async () => {
-    const panel = document.getElementById("recoveryCodesPanel");
-    try {
-      const response = await fetch("/api/me/recovery-codes", { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not create recovery codes.");
-      const codes = data.recoveryCodes || [];
-      panel.innerHTML = `<div class="recovery-panel"><strong>New backup recovery codes</strong><p>These replace any earlier codes. Save them now: they are not shown again.</p><ul class="recovery-codes">${codes.map(code => `<li>${escapeHtml(code)}</li>`).join("")}</ul></div>`;
-    } catch (error) {
-      panel.innerHTML = `<p class="login-error">${escapeHtml(error.message)}</p>`;
-    }
-  });
-  bottomSheet.querySelector("#resetTwoFactorButton").addEventListener("click", openTwoFactorReset);
-  fetch("/api/me/recovery-codes")
-    .then(response => {
-      if (!response.ok) throw new Error("Could not load recovery-code status.");
-      return response.json();
-    })
-    .then(data => {
-      const button = document.getElementById("recoveryCodesButton");
-      if (!button || typeof data.recoveryCodesRemaining !== "number") return;
-      button.innerHTML = `${icon("verified_user")} Backup recovery codes · ${data.recoveryCodesRemaining} unused`;
-    })
-    .catch(error => showToast(error.message || "Could not load recovery-code status."));
   bottomSheet.querySelector("#logoutButton").addEventListener("click", async () => {
     if (!confirmSignOutWithQueue()) return;
     try {
@@ -4067,7 +3878,7 @@ function showForgotPassword(prefill = "") {
   app.innerHTML = `<div class="login-page view-enter">
     <div class="login-brand"><div class="brand-mark">L</div><h1>Reset password</h1></div>
     <form class="login-card card" id="forgotForm">
-      <p class="auth-help">Enter the email you sign in with. Ledgerly emails you a code to set a new password. You will still need your authenticator app to sign in.</p>
+      <p class="auth-help">Enter the email you sign in with. Ledgerly emails you a code to set a new password.</p>
       <div class="field"><label for="forgotEmail">Email address</label><div class="input-wrap">${icon("mail")}<input id="forgotEmail" type="email" autocomplete="username" required value="${escapeHtml(prefill)}"></div></div>
       <p class="login-error" id="forgotError" aria-live="polite"></p>
       <button class="button primary" type="submit" id="forgotButton">${icon("mail")} Email me a code</button>
@@ -4109,7 +3920,7 @@ function showResetPassword(email) {
     <div class="login-brand"><div class="brand-mark">L</div><h1>Set a new password</h1></div>
     <form class="login-card card" id="resetForm">
       <p class="auth-help">If <strong>${escapeHtml(email)}</strong> has a Ledgerly account, a code is on its way. It works for 15 minutes; check spam if you do not see it.</p>
-      <div class="field"><label for="resetCode">Code from your email</label><div class="input-wrap">${icon("password")}<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" required></div></div>
+      <div class="field"><label for="resetCode">Code from your email</label><div class="input-wrap">${icon("password")}<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required></div></div>
       <div class="field"><label for="resetNewPassword">New password</label><div class="input-wrap">${icon("lock_reset")}<input id="resetNewPassword" type="password" autocomplete="new-password" minlength="12" required></div><small>At least 12 characters. Every device signed in to this account is signed out.</small></div>
       <div class="field"><label for="resetConfirmPassword">Confirm new password</label><div class="input-wrap">${icon("lock")}<input id="resetConfirmPassword" type="password" autocomplete="new-password" minlength="12" required></div></div>
       <p class="login-error" id="resetError" aria-live="polite"></p>
@@ -4150,7 +3961,7 @@ function showResetPassword(email) {
       if (!response.ok) throw new Error(data.error || "Could not set the new password.");
       showLogin();
       document.getElementById("loginEmail").value = email;
-      showToast("Password changed. Sign in with it and your authenticator code.");
+      showToast("Password changed. Sign in with it.");
     } catch (resetError) {
       error.textContent = resetError.message;
       button.disabled = false;
@@ -4166,7 +3977,7 @@ function shortDate(value) {
 }
 
 function planName(plan) {
-  return { trial: "Free trial", comp: "Free access", monthly: "Monthly", annual: "Annual", lifetime: "Lifetime" }[plan] || plan;
+  return { trial: "Free trial", comp: "Free access", monthly: "Monthly", annual: "Annual", two_year: "2 Years", lifetime: "Lifetime" }[plan] || plan;
 }
 
 function planStatusText(sub) {
@@ -4229,6 +4040,7 @@ function paintSubscriptionBanner(sub) {
 function planPeriod(plan) {
   if (plan.months === 1) return "per month";
   if (plan.months === 12) return "per year";
+  if (plan.months && plan.months % 12 === 0) return `per ${plan.months / 12} years`;
   if (plan.months) return `per ${plan.months} months`;
   return "one payment";
 }
@@ -4355,7 +4167,7 @@ async function openAdminStore(id, query = "") {
   }
   const { store, payments = [], plans = [] } = data;
   const sub = store.subscription;
-  const canExtend = ["trial", "monthly", "annual"].includes(sub.plan);
+  const canExtend = ["trial", "monthly", "annual", "two_year"].includes(sub.plan);
   const ownStore = store.id === state.user?.storeId;
   body.innerHTML = `
     <div class="plan-status${sub.readOnly ? " attention" : ""}">
@@ -4535,8 +4347,8 @@ async function openAdminSettings() {
   const settings = data.settings || {};
   body.innerHTML = `
     <div class="${data.emailReady ? "demo-login" : "queue-banner attention"}" style="margin-bottom:12px">${data.emailReady
-      ? "Email is set up: sign-up codes and password reset work."
-      : "Email is not set up yet, so sign-ups are not confirmed by email and password reset is off. See “Email” in the README."}</div>
+      ? "Email is set up: sign-in, sign-up and password-reset codes are sent."
+      : "Email is not set up, so nobody can get a sign-in code. See “Email” in the README."}</div>
     <form id="settingsForm" class="form-card card" style="box-shadow:none;border:0;padding:0">
       <div class="field"><label for="settingPayment">How to pay</label><textarea id="settingPayment" maxlength="2000" placeholder="e.g. Send to GCash 09XX XXX XXXX (Juan D.)">${escapeHtml(settings.payment_instructions || "")}</textarea><small>Shown on every owner’s Plan & billing screen.</small></div>
       <div class="field"><label for="settingSupport">Support contact</label><div class="input-wrap">${icon("mail")}<input id="settingSupport" maxlength="200" value="${escapeHtml(settings.support_contact || "")}" placeholder="Email, Messenger page or mobile number"></div><small>Shown in the app and on the Terms and Privacy pages.</small></div>
@@ -4834,9 +4646,12 @@ function handleInAppBack() {
     return false;
   }
   // Signed out: the sign-up form and the sign-in code step go back to sign
-  // in. Other steps (a new authenticator, recovery codes) stay put.
-  if ((document.getElementById("registerName") && !document.getElementById("totpSecret")) ||
-      document.getElementById("loginVerificationForm")) {
+  // in, the sign-up code step to the sign-up form.
+  if (document.getElementById("signupCodeForm")) {
+    showRegistration();
+    return true;
+  }
+  if (document.getElementById("registerName") || document.getElementById("loginVerificationForm")) {
     showLogin();
     return true;
   }

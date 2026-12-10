@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import { sendSmtpMail } from "./platform/smtp.js";
+import { codeEmail, describeDevice } from "./platform/email-template.js";
 
 const app = new Hono();
 
@@ -19,9 +21,10 @@ const MAX_WALLET_FEE_CENTS = 100000;
 
 // The plans a store can buy. Prices are in centavos; change them here.
 const PLANS = [
-  { id: "monthly", name: "Monthly", priceCents: 150000, months: 1 },
-  { id: "annual", name: "Annual", priceCents: 1620000, months: 12 },
-  { id: "lifetime", name: "Lifetime", priceCents: 2500000, months: null }
+  { id: "monthly", name: "Monthly", priceCents: 49900, months: 1 },
+  { id: "annual", name: "Annual", priceCents: 549900, months: 12 },
+  { id: "two_year", name: "2 Years", priceCents: 999900, months: 24 },
+  { id: "lifetime", name: "Lifetime", priceCents: 1499900, months: null }
 ];
 const TRIAL_DAYS = 7;
 // A paid plan keeps recording for this many days after it ends, because
@@ -267,7 +270,6 @@ function publicUser(user) {
     email: user.email,
     phoneMasked: phone ? `${phone.slice(0, 4)}••••${phone.slice(-4)}` : "",
     phoneVerified: Boolean(user.phone_verified),
-    twoFactorEnabled: Boolean(user.totp_enabled),
     role: user.role,
     isOwner: user.role === "owner",
     storeId: user.store_id || null,
@@ -338,7 +340,7 @@ async function getSession(c) {
   if (!token) return null;
   const user = await c.env.DB
     .prepare(`
-      SELECT u.id, u.name, u.email, u.phone, u.phone_verified, u.totp_enabled, u.role, u.created_at, u.store_id,
+      SELECT u.id, u.name, u.email, u.phone, u.phone_verified, u.role, u.created_at, u.store_id,
         u.email_verified, u.platform_admin,
         st.plan, st.trial_ends_at, st.paid_until, st.suspended_at, st.suspended_reason, st.created_at AS store_created_at
       FROM sessions s JOIN users u ON u.id = s.user_id
@@ -384,12 +386,9 @@ const requireOwner = async (c, next) => {
   await next();
 };
 
-/* ---------- one-time codes (TOTP, free: no SMS provider) ---------- */
+/* ---------- invite codes ---------- */
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-const TOTP_STEP_SECONDS = 30;
-const TOTP_DIGITS = 6;
-const TOTP_DRIFT_STEPS = 1;
 
 function base32Encode(bytes) {
   let bits = 0;
@@ -407,98 +406,9 @@ function base32Encode(bytes) {
   return output;
 }
 
-function base32Decode(input) {
-  const clean = String(input || "").toUpperCase().replace(/=+$/, "").replace(/\s/g, "");
-  let bits = 0;
-  let value = 0;
-  const bytes = [];
-  for (const char of clean) {
-    const index = BASE32_ALPHABET.indexOf(char);
-    if (index === -1) throw new Error("Invalid authenticator secret.");
-    value = (value << 5) | index;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 255);
-      bits -= 8;
-    }
-  }
-  return Uint8Array.from(bytes);
-}
-
-function generateTotpSecret() {
-  return base32Encode(crypto.getRandomValues(new Uint8Array(20)));
-}
-
-function currentTotpStep() {
-  return Math.floor(Date.now() / 1000 / TOTP_STEP_SECONDS);
-}
-
-async function totpCodeForStep(secret, step) {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    base32Decode(secret),
-    { name: "HMAC", hash: "SHA-1" },
-    false,
-    ["sign"]
-  );
-  const counter = new Uint8Array(8);
-  new DataView(counter.buffer).setBigUint64(0, BigInt(step));
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, counter));
-  const offset = signature[signature.length - 1] & 15;
-  const binary =
-    ((signature[offset] & 127) << 24) |
-    ((signature[offset + 1] & 255) << 16) |
-    ((signature[offset + 2] & 255) << 8) |
-    (signature[offset + 3] & 255);
-  return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, "0");
-}
-
-// Returns the matched counter step, or null. Steps at or below lastStep are
-// rejected so a used code can never be replayed.
-async function verifyTotpCode(secret, code, lastStep) {
-  const submitted = String(code || "").trim();
-  if (!new RegExp(`^\\d{${TOTP_DIGITS}}$`).test(submitted) || !secret) return null;
-  const step = currentTotpStep();
-  for (let offset = -TOTP_DRIFT_STEPS; offset <= TOTP_DRIFT_STEPS; offset++) {
-    const candidate = step + offset;
-    if (candidate <= (Number(lastStep) || 0)) continue;
-    if ((await totpCodeForStep(secret, candidate)) === submitted) return candidate;
-  }
-  return null;
-}
-
-const RECOVERY_CODE_COUNT = 8;
-
-function generateRecoveryCodes() {
-  const codes = [];
-  for (let index = 0; index < RECOVERY_CODE_COUNT; index++) {
-    const raw = base32Encode(crypto.getRandomValues(new Uint8Array(7)));
-    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`);
-  }
-  return codes;
-}
-
-function normalizeRecoveryCode(value) {
+// Letters and digits only, upper case: dashes, spaces and case do not matter.
+function normalizeInviteCode(value) {
   return String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
-
-async function hashRecoveryCode(code) {
-  return sha256Hex(`recovery:${normalizeRecoveryCode(code)}`);
-}
-
-async function replaceRecoveryCodes(env, userId) {
-  const codes = generateRecoveryCodes();
-  const hashes = await Promise.all(codes.map(hashRecoveryCode));
-  await env.DB.prepare("DELETE FROM recovery_codes WHERE user_id = ?").bind(userId).run();
-  await env.DB.batch(hashes.map(hash =>
-    env.DB.prepare("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)").bind(userId, hash)
-  ));
-  return codes;
-}
-
-function otpauthUri(email, secret) {
-  const label = encodeURIComponent(`Ledgerly:${email}`);
-  return `otpauth://totp/${label}?secret=${secret}&issuer=Ledgerly&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SECONDS}`;
 }
 
 /* ---------- response headers ---------- */
@@ -550,39 +460,54 @@ app.use("/api/auth/*", async (c, next) => {
   await next();
 });
 
-/* ---------- email: confirmation and password-reset codes ---------- */
+/* ---------- email: sign-in, sign-up and password-reset codes ---------- */
 
-// Mail goes out through Resend (resend.com) once two settings exist:
-//   RESEND_API_KEY  secret environment variable on the host
-//   EMAIL_FROM      var, e.g. "Ledgerly <no-reply@your-domain.com>", on a
-//                   domain verified in Resend
-// Until then sign-up works without email confirmation and password reset
-// tells people to contact support. On a local dev server, EMAIL_DEV_LOG=1
-// prints each email to the console instead of sending it.
+// Every sign-in, every new account and every password reset is confirmed with
+// a 6-digit code emailed to the account's address, sent through Gmail's SMTP
+// server (src/platform/smtp.js) once two host settings exist:
+//   SMTP_USER  the Gmail address that sends the codes
+//   SMTP_PASS  an app password for that address (Google Account > Security >
+//              2-Step Verification > App passwords), not its real password
+// SMTP_HOST and SMTP_PORT name another server (TLS from the first byte, as on
+// port 465); EMAIL_FROM sets the sender, by default "Ledgerly <SMTP_USER>".
+// With PRODUCTION=1 and no SMTP settings nobody can sign in, so
+// scripts/deploy-netlify.mjs refuses to deploy without them. A local dev
+// server without them prints each email to the console instead.
+const EMAIL_CODE_DIGITS = 6;
 const EMAIL_CODE_TTL_MINUTES = 15;
 const EMAIL_CODE_MAX_ATTEMPTS = 5;
 const EMAIL_CODE_RESEND_SECONDS = 60;
 
 function emailMode(env) {
-  if (env.RESEND_API_KEY && env.EMAIL_FROM) return "resend";
-  if (env.PRODUCTION !== "1" && env.EMAIL_DEV_LOG === "1") return "log";
+  if (env.SMTP_USER && env.SMTP_PASS) return "smtp";
+  if (env.PRODUCTION !== "1") return "log";
   return "";
 }
 
-async function sendEmail(env, { to, subject, text }) {
+async function sendEmail(env, { to, subject, text, html }) {
   const mode = emailMode(env);
   if (mode === "log") {
+    // The text part only; scripts/preview-emails.mjs shows the HTML design.
     console.log(`[email to ${to}] ${subject}\n${text}`);
     return;
   }
-  if (mode !== "resend") throw new Error("Email sending is not set up.");
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text })
-  });
-  if (!response.ok) {
-    console.error("Email send failed:", response.status, await response.text().catch(() => ""));
+  if (mode !== "smtp") throw new Error("Email sending is not set up.");
+  const host = env.SMTP_HOST || "smtp.gmail.com";
+  try {
+    await sendSmtpMail({
+      host,
+      port: Number(env.SMTP_PORT) || 465,
+      user: env.SMTP_USER,
+      // Google shows app passwords in groups of four; the spaces are not part of it.
+      pass: host === "smtp.gmail.com" ? env.SMTP_PASS.replace(/\s+/g, "") : env.SMTP_PASS,
+      from: env.EMAIL_FROM || `Ledgerly <${env.SMTP_USER}>`,
+      to,
+      subject,
+      text,
+      html
+    });
+  } catch (error) {
+    console.error("Email send failed:", error?.message || error);
     throw new Error("The email could not be sent.");
   }
 }
@@ -592,21 +517,21 @@ function normalizeEmailCode(value) {
 }
 
 function formatEmailCode(code) {
-  return `${code.slice(0, 4)} ${code.slice(4)}`;
+  return `${code.slice(0, 3)} ${code.slice(3)}`;
 }
 
 async function hashEmailCode(userId, purpose, code) {
   return sha256Hex(`email-code:${purpose}:${userId}:${normalizeEmailCode(code)}`);
 }
 
-// A new 8-digit code for the user, replacing any earlier one; "" when a code
-// was sent less than a minute ago (the earlier one still works).
+// A new code for the user, replacing any earlier one; "" when a code was sent
+// less than a minute ago (the earlier one still works).
 async function issueEmailCode(db, userId, purpose) {
   const recent = await db.prepare(`
     SELECT 1 FROM email_codes WHERE user_id = ? AND purpose = ? AND created_at > datetime('now', ?)
   `).bind(userId, purpose, `-${EMAIL_CODE_RESEND_SECONDS} seconds`).first();
   if (recent) return "";
-  const code = String(randomInt(0, 100000000)).padStart(8, "0");
+  const code = String(randomInt(0, 10 ** EMAIL_CODE_DIGITS)).padStart(EMAIL_CODE_DIGITS, "0");
   await db.prepare(`
     INSERT INTO email_codes (user_id, purpose, code_hash, attempts, expires_at, created_at)
     VALUES (?, ?, ?, 0, datetime('now', ?), datetime('now'))
@@ -625,7 +550,7 @@ async function checkEmailCode(db, userId, purpose, code) {
   if (!row || !row.live) return "expired";
   if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) return "locked";
   const digits = normalizeEmailCode(code);
-  if (digits.length !== 8 || (await hashEmailCode(userId, purpose, digits)) !== row.code_hash) {
+  if (digits.length !== EMAIL_CODE_DIGITS || (await hashEmailCode(userId, purpose, digits)) !== row.code_hash) {
     await db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = ? AND purpose = ?").bind(userId, purpose).run();
     return row.attempts + 1 >= EMAIL_CODE_MAX_ATTEMPTS ? "locked" : "wrong";
   }
@@ -639,19 +564,39 @@ function emailCodeError(result) {
   return "That code is not right. Use the code in the latest email from Ledgerly.";
 }
 
-function sendSignupCode(env, email, code) {
-  return sendEmail(env, {
-    to: email,
-    subject: `Your Ledgerly code: ${formatEmailCode(code)}`,
-    text: `Your Ledgerly sign-up code is ${formatEmailCode(code)}.\n\nEnter it in Ledgerly to confirm this email address. It works for ${EMAIL_CODE_TTL_MINUTES} minutes.\n\nIf you did not start creating a Ledgerly account, ignore this email.`
+// Emails the user a new code for purpose: "sent", "recent" (one went out less
+// than a minute ago and still works) or "failed" (the email could not be sent).
+// The wording and design are in src/platform/email-template.js.
+async function sendEmailCode(c, user, purpose) {
+  const env = c.env;
+  const code = await issueEmailCode(env.DB, user.id, purpose);
+  if (!code) return "recent";
+  const { subject, html, text } = codeEmail(purpose, {
+    code: formatEmailCode(code),
+    name: user.name,
+    email: user.email,
+    expiresMinutes: EMAIL_CODE_TTL_MINUTES,
+    utcOffsetMinutes: utcOffsetMinutes(env),
+    device: describeDevice(c.req.header("user-agent")),
+    siteUrl: new URL(c.req.url).origin
   });
+  try {
+    await sendEmail(env, { to: user.email, subject, text, html });
+  } catch {
+    // Forget the unsent code, so asking again does not wait a minute.
+    await env.DB.prepare("DELETE FROM email_codes WHERE user_id = ? AND purpose = ?").bind(user.id, purpose).run();
+    return "failed";
+  }
+  return "sent";
 }
 
 /* ---------- authentication routes ---------- */
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const USER_SELECT = "id, name, email, phone, phone_verified, role, created_at, totp_enabled, store_id, email_verified, platform_admin";
+const USER_SELECT = "id, name, email, phone, phone_verified, role, created_at, store_id, email_verified, platform_admin";
+
+const EMAIL_OFF_ERROR = "Ledgerly cannot email codes right now, so sign-in and sign-up are paused. Contact Ledgerly support.";
 
 // True once an account holds anything worth protecting: a transaction it
 // recorded, or (for an owner) a store wallet with details, QR, fees or balance.
@@ -669,13 +614,13 @@ async function accountHasData(db, userId) {
   return Boolean(row && (row.has_transactions || row.has_wallet));
 }
 
-// Sign-in is refused for a removed cashier, and for an account whose
-// authenticator setup was started but never confirmed (it would otherwise
-// sign in with the password alone). Returns an error message or "".
+// An account exists once its email address is confirmed with a code
+// (email_verified); before that it is an unfinished sign-up. Sign-in is
+// refused for those, and for a removed cashier. Returns an error message or "".
 function signInBlock(user) {
   if (user.role === "removed") return "This account was removed from its store. Ask the store owner for a new invite.";
-  if (!user.totp_enabled && user.totp_secret) {
-    return "Finish setting up your authenticator app first: choose Create a new account and use the same email and password to get a new QR code.";
+  if (!user.email_verified) {
+    return "Finish creating your account first: choose Create a new account and use the same email and password to get a new code.";
   }
   return "";
 }
@@ -688,17 +633,20 @@ function generateInviteCode() {
 }
 
 async function hashInviteCode(code) {
-  return sha256Hex(`invite:${normalizeRecoveryCode(code)}`);
+  return sha256Hex(`invite:${normalizeInviteCode(code)}`);
 }
 
 async function findInvite(db, code) {
-  if (!normalizeRecoveryCode(code)) return null;
+  if (!normalizeInviteCode(code)) return null;
   return db.prepare(`
     SELECT id, store_id FROM store_invites
     WHERE code_hash = ? AND used_at IS NULL AND expires_at > datetime('now')
   `).bind(await hashInviteCode(code)).first();
 }
 
+// Step one of signing in: the password. Right, Ledgerly emails a code and the
+// app asks for it (step two, /api/auth/login/verify). Calling this again
+// sends a new code, at most one a minute.
 app.post("/api/auth/login", async c => {
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
@@ -715,13 +663,18 @@ app.post("/api/auth/login", async c => {
     return c.json({ error: "Invalid email or password." }, 401);
   }
   rateLimits.delete(rateKey);
+  // The seed demo account, on a local dev server only (PRODUCTION=1 refuses
+  // it above), signs in with its password alone.
+  if (user.email === DEMO_EMAIL) {
+    await createSession(c, user.id);
+    return c.json(publicUser(user));
+  }
   const blocked = signInBlock(user);
   if (blocked) return c.json({ error: blocked }, 403);
-  if (user.totp_enabled && user.totp_secret) {
-    return c.json({ verificationRequired: true, method: "totp", email: user.email });
-  }
-  await createSession(c, user.id);
-  return c.json(publicUser(user));
+  if (!emailMode(c.env)) return c.json({ error: EMAIL_OFF_ERROR }, 503);
+  const sent = await sendEmailCode(c, user, "login");
+  if (sent === "failed") return c.json({ error: "Ledgerly could not email your sign-in code. Try again in a minute." }, 502);
+  return c.json({ verificationRequired: true, method: "email", email: user.email, codeSent: sent === "sent" });
 });
 
 app.post("/api/auth/login/verify", async c => {
@@ -732,21 +685,18 @@ app.post("/api/auth/login/verify", async c => {
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
-  const code = String(body.code || "").trim();
-  if (!EMAIL_PATTERN.test(email) || !code) {
-    return c.json({ error: "Enter the six-digit code from your authenticator app." }, 400);
+  if (!EMAIL_PATTERN.test(email) || !normalizeEmailCode(body.code)) {
+    return c.json({ error: "Enter the 6-digit code from your email." }, 400);
   }
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
   const validPassword = user ? await verifyPassword(password, user.password_hash) : false;
-  if (!user || !user.totp_enabled || !validPassword || (c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL)) {
-    return c.json({ error: "The sign-in verification could not be completed." }, 401);
+  if (!user || !validPassword || user.email === DEMO_EMAIL) {
+    return c.json({ error: "The sign-in could not be completed. Go back and sign in again." }, 401);
   }
-  if (signInBlock(user)) return c.json({ error: signInBlock(user) }, 403);
-  const matchedStep = await verifyTotpCode(user.totp_secret, code, user.totp_last_step);
-  if (!matchedStep) {
-    return c.json({ error: "That code is not valid. Codes change every 30 seconds, so try the current one." }, 401);
-  }
-  await c.env.DB.prepare("UPDATE users SET totp_last_step = ? WHERE id = ?").bind(matchedStep, user.id).run();
+  const blocked = signInBlock(user);
+  if (blocked) return c.json({ error: blocked }, 403);
+  const result = await checkEmailCode(c.env.DB, user.id, "login", body.code);
+  if (result !== "ok") return c.json({ error: emailCodeError(result) }, 401);
   await createSession(c, user.id);
   return c.json(publicUser(user));
 });
@@ -760,6 +710,10 @@ app.post("/api/auth/logout", requireAuth, async c => {
   return c.json({ ok: true });
 });
 
+// Step one of a new account: the details, then Ledgerly emails a code. The
+// account exists, with its own store or its invite's, once the code is
+// confirmed (/api/auth/register/confirm): one person cannot open trial after
+// trial with made-up addresses, or take someone else's email.
 app.post("/api/auth/register", async c => {
   const ip = clientIp(c);
   if (!allowRequest(`register:${ip}`, 5, 15 * 60 * 1000)) {
@@ -779,20 +733,20 @@ app.post("/api/auth/register", async c => {
   }
   const weakPassword = passwordError(password);
   if (weakPassword) return c.json({ error: weakPassword }, 400);
+  if (!emailMode(c.env)) return c.json({ error: EMAIL_OFF_ERROR }, 503);
 
   const inviteCode = String(body.inviteCode || "").trim();
 
   const existing = await c.env.DB
-    .prepare("SELECT id, totp_enabled, password_hash, store_id, role FROM users WHERE email = ?")
+    .prepare("SELECT id, email_verified, password_hash, store_id, role FROM users WHERE email = ?")
     .bind(email)
     .first();
-  if (existing && (existing.totp_enabled || existing.role === "removed")) {
+  if (existing && (existing.email_verified || existing.role === "removed")) {
     return c.json({ error: "An account with this email already exists." }, 409);
   }
-  // An account without a second factor may only be re-enrolled by someone who
-  // knows its password, unless it is an empty, never-used signup. Otherwise
-  // anyone who knew the email could replace the password and secret and take
-  // over the account's ledger.
+  // An unconfirmed sign-up may only be restarted by someone who knows its
+  // password, unless it is empty. Otherwise anyone who knew the email could
+  // replace the password and take over a pending cashier's seat.
   const passwordMatches = existing ? await verifyPassword(password, existing.password_hash) : false;
   if (existing && !passwordMatches && (await accountHasData(c.env.DB, existing.id))) {
     return c.json({ error: "An account with this email already exists." }, 409);
@@ -805,7 +759,7 @@ app.post("/api/auth/register", async c => {
   // Store membership: an invite joins the inviter's store as a cashier. A
   // restart keeps its membership only when the password matches, so nobody can
   // take over a pending cashier's seat by re-registering their email. Anyone
-  // else gets a new store of their own when they confirm the authenticator.
+  // else gets a new store of their own when they confirm their email.
   let storeId = null;
   let role = "cashier";
   if (invite) {
@@ -823,7 +777,6 @@ app.post("/api/auth/register", async c => {
   }
 
   const passwordHash = await hashPassword(password);
-  const secret = generateTotpSecret();
   if (invite) {
     const claimed = await c.env.DB
       .prepare("UPDATE store_invites SET used_at = datetime('now') WHERE id = ? AND used_at IS NULL")
@@ -838,18 +791,16 @@ app.post("/api/auth/register", async c => {
     : null;
   try {
     if (existing) {
-      // Restart an enrollment that was never confirmed.
+      // Restart a sign-up that was never confirmed.
       await c.env.DB.prepare(`
-        UPDATE users
-        SET name = ?, phone = ?, password_hash = ?, totp_secret = ?, totp_last_step = 0,
-            totp_pending_secret = '', store_id = ?, role = ?, email_verified = 0
-        WHERE id = ? AND totp_enabled = 0
-      `).bind(name, phone, passwordHash, secret, storeId, role, existing.id).run();
+        UPDATE users SET name = ?, phone = ?, password_hash = ?, store_id = ?, role = ?
+        WHERE id = ? AND email_verified = 0
+      `).bind(name, phone, passwordHash, storeId, role, existing.id).run();
     } else {
       await c.env.DB.prepare(`
-        INSERT INTO users (name, email, phone, password_hash, role, totp_secret, store_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).bind(name, email, phone, passwordHash, role, secret, storeId).run();
+        INSERT INTO users (name, email, phone, password_hash, role, store_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).bind(name, email, phone, passwordHash, role, storeId).run();
     }
   } catch (error) {
     await releaseInvite();
@@ -859,35 +810,16 @@ app.post("/api/auth/register", async c => {
     throw error;
   }
 
-  const enrollment = await c.env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first();
-  if (invite && enrollment) {
-    await c.env.DB.prepare("UPDATE store_invites SET used_by = ? WHERE id = ?").bind(enrollment.id, invite.id).run();
-  }
-  const recoveryCodes = enrollment ? await replaceRecoveryCodes(c.env, enrollment.id) : [];
-
-  // With email set up, the address is confirmed with a code before the
-  // account is created: one person cannot open trial after trial with made-up
-  // addresses, or take someone else's email.
-  const emailVerificationRequired = Boolean(emailMode(c.env) && enrollment);
-  if (emailVerificationRequired) {
-    const code = await issueEmailCode(c.env.DB, enrollment.id, "verify");
-    if (code) {
-      try {
-        await sendSignupCode(c.env, email, code);
-      } catch {
-        return c.json({ error: "Ledgerly could not email a code to that address. Check it and try again." }, 502);
-      }
+  const pending = await c.env.DB.prepare("SELECT id, name, email FROM users WHERE email = ?").bind(email).first();
+  if (pending) {
+    if (invite) {
+      await c.env.DB.prepare("UPDATE store_invites SET used_by = ? WHERE id = ?").bind(pending.id, invite.id).run();
+    }
+    if ((await sendEmailCode(c, pending, "verify")) === "failed") {
+      return c.json({ error: "Ledgerly could not email a code to that address. Check it and try again." }, 502);
     }
   }
-
-  return c.json({
-    enrollmentRequired: true,
-    email,
-    secret,
-    otpauthUri: otpauthUri(email, secret),
-    recoveryCodes,
-    emailVerificationRequired
-  }, 201);
+  return c.json({ emailVerificationRequired: true, email }, 201);
 });
 
 // A new sign-up code for an account that is still being set up.
@@ -898,57 +830,16 @@ app.post("/api/auth/register/resend", async c => {
   if (!allowRequest(`register-resend:${ip}`, 10, 15 * 60 * 1000) || !allowRequest(`register-resend-email:${email}`, 4, 15 * 60 * 1000)) {
     return c.json({ error: "Too many code requests. Try again later." }, 429);
   }
-  if (!emailMode(c.env)) return c.json({ error: "Email codes are not set up on this server." }, 400);
+  if (!emailMode(c.env)) return c.json({ error: EMAIL_OFF_ERROR }, 503);
   const user = EMAIL_PATTERN.test(email)
-    ? await c.env.DB.prepare("SELECT id, totp_enabled, email_verified FROM users WHERE email = ?").bind(email).first()
+    ? await c.env.DB.prepare("SELECT id, name, email, email_verified FROM users WHERE email = ?").bind(email).first()
     : null;
-  if (user && !user.totp_enabled && !user.email_verified) {
-    const code = await issueEmailCode(c.env.DB, user.id, "verify");
-    if (!code) return c.json({ error: "A code was sent less than a minute ago. Check your email, or wait a minute." }, 429);
-    try {
-      await sendSignupCode(c.env, email, code);
-    } catch {
-      return c.json({ error: "Ledgerly could not email a code to that address." }, 502);
-    }
+  if (user && !user.email_verified) {
+    const sent = await sendEmailCode(c, user, "verify");
+    if (sent === "failed") return c.json({ error: "Ledgerly could not email a code to that address." }, 502);
+    if (sent === "recent") return c.json({ error: "A code was sent less than a minute ago. Check your email, or wait a minute." }, 429);
   }
   return c.json({ ok: true });
-});
-
-app.post("/api/auth/login/recovery", async c => {
-  const ip = clientIp(c);
-  if (!allowRequest(`login-recovery:${ip}`, 10, 15 * 60 * 1000)) {
-    return c.json({ error: "Too many recovery attempts. Try again later." }, 429);
-  }
-  const body = await readBody(c);
-  const email = String(body.email || "").trim().toLowerCase();
-  const password = String(body.password || "");
-  const code = normalizeRecoveryCode(body.code);
-  if (!EMAIL_PATTERN.test(email) || !code) {
-    return c.json({ error: "Enter your email, password, and a recovery code." }, 400);
-  }
-  const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
-  const validPassword = user ? await verifyPassword(password, user.password_hash) : false;
-  if (!user || !validPassword || (c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL)) {
-    return c.json({ error: "The sign-in could not be completed." }, 401);
-  }
-  if (!user.totp_enabled) {
-    return c.json({ error: "This account does not use two-factor sign-in." }, 400);
-  }
-  if (signInBlock(user)) return c.json({ error: signInBlock(user) }, 403);
-  const match = await c.env.DB
-    .prepare("SELECT id FROM recovery_codes WHERE user_id = ? AND code_hash = ? AND used_at IS NULL")
-    .bind(user.id, await hashRecoveryCode(code))
-    .first();
-  if (!match) {
-    return c.json({ error: "That recovery code is not valid or has already been used." }, 401);
-  }
-  await c.env.DB.prepare("UPDATE recovery_codes SET used_at = datetime('now') WHERE id = ?").bind(match.id).run();
-  const remaining = await c.env.DB
-    .prepare("SELECT COUNT(*) AS total FROM recovery_codes WHERE user_id = ? AND used_at IS NULL")
-    .bind(user.id)
-    .first();
-  await createSession(c, user.id);
-  return c.json({ ...publicUser(user), recoveryCodesRemaining: remaining ? Number(remaining.total) : 0 });
 });
 
 app.post("/api/auth/register/confirm", async c => {
@@ -958,39 +849,27 @@ app.post("/api/auth/register/confirm", async c => {
   }
   const body = await readBody(c);
   const email = String(body.email || "").trim().toLowerCase();
-  const code = String(body.code || "").trim();
-  if (!EMAIL_PATTERN.test(email) || !code) {
-    return c.json({ error: "Enter the six-digit code from your authenticator app." }, 400);
+  if (!EMAIL_PATTERN.test(email) || !normalizeEmailCode(body.code)) {
+    return c.json({ error: "Enter the 6-digit code from your email." }, 400);
   }
   const user = await c.env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
-  if (!user) {
-    return c.json({ error: "This setup is no longer available. Start registration again." }, 401);
+  if (!user || user.role === "removed") {
+    return c.json({ error: "This sign-up is no longer available. Start again." }, 401);
   }
-  if (user.totp_enabled) {
+  if (user.email_verified) {
     return c.json({ error: "This account is already set up. Sign in instead." }, 409);
   }
-  // The email code is checked first and remembered, so a wrong authenticator
-  // code afterwards does not need a new email.
-  if (emailMode(c.env) && !user.email_verified) {
-    const emailResult = await checkEmailCode(c.env.DB, user.id, "verify", body.emailCode);
-    if (emailResult !== "ok") return c.json({ error: emailCodeError(emailResult), field: "emailCode" }, 400);
-    await c.env.DB.prepare("UPDATE users SET email_verified = 1 WHERE id = ? AND totp_enabled = 0").bind(user.id).run();
-  }
-  const matchedStep = await verifyTotpCode(user.totp_secret, code, user.totp_last_step);
-  if (!matchedStep) {
-    return c.json({ error: "That code is not valid yet. Wait for the next code in your app and try again." }, 400);
-  }
+  const result = await checkEmailCode(c.env.DB, user.id, "verify", body.code);
+  if (result !== "ok") return c.json({ error: emailCodeError(result) }, 400);
   const statements = [
-    c.env.DB
-      .prepare("UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ?")
-      .bind(matchedStep, user.id)
+    c.env.DB.prepare("UPDATE users SET email_verified = 1 WHERE id = ?").bind(user.id)
   ];
-  if (emailMode(c.env) && adminEmails(c.env).has(user.email)) {
-    statements.push(c.env.DB.prepare("UPDATE users SET platform_admin = 1 WHERE id = ? AND email_verified = 1").bind(user.id));
+  if (adminEmails(c.env).has(user.email)) {
+    statements.push(c.env.DB.prepare("UPDATE users SET platform_admin = 1 WHERE id = ?").bind(user.id));
   }
   if (!user.store_id) {
     // A new owner: the store and its shared wallets are created once the
-    // authenticator is confirmed, so abandoned signups leave nothing behind.
+    // email is confirmed, so abandoned sign-ups leave nothing behind.
     statements.push(
       c.env.DB.prepare(`
         INSERT INTO stores (name, owner_user_id, plan, trial_ends_at) VALUES (?, ?, 'trial', datetime('now', ?))
@@ -1014,9 +893,8 @@ app.post("/api/auth/register/confirm", async c => {
   return c.json(publicUser(created), 201);
 });
 
-// Forgot password: an emailed code sets a new password. Signing in still
-// needs the authenticator app, so the email account alone is not enough to
-// get into a store.
+// Forgot password: an emailed code sets a new password, and every device
+// signed in to the account is signed out.
 app.post("/api/auth/password/forgot", async c => {
   const ip = clientIp(c);
   const body = await readBody(c);
@@ -1025,26 +903,12 @@ app.post("/api/auth/password/forgot", async c => {
     return c.json({ error: "Too many reset requests. Try again later." }, 429);
   }
   if (!EMAIL_PATTERN.test(email)) return c.json({ error: "Enter the email address you sign in with." }, 400);
-  if (!emailMode(c.env)) {
-    const { support_contact: contact } = await loadSettings(c.env.DB);
-    return c.json({
-      error: `Password reset by email is not available yet. Contact Ledgerly support${contact ? `: ${contact}` : ""}.`
-    }, 503);
-  }
-  const user = await c.env.DB.prepare("SELECT id, email, totp_enabled, role FROM users WHERE email = ?").bind(email).first();
-  if (user && user.totp_enabled && user.role !== "removed" && !(c.env.PRODUCTION === "1" && user.email === DEMO_EMAIL)) {
-    const code = await issueEmailCode(c.env.DB, user.id, "reset");
-    if (code) {
-      try {
-        await sendEmail(c.env, {
-          to: user.email,
-          subject: `Your Ledgerly password reset code: ${formatEmailCode(code)}`,
-          text: `Someone asked to reset the password of the Ledgerly account for this email address.\n\nYour code is ${formatEmailCode(code)}. It works for ${EMAIL_CODE_TTL_MINUTES} minutes. You will still need your authenticator app to sign in.\n\nIf it was not you, ignore this email: your password stays the same.`
-        });
-      } catch {
-        // Same answer as for an unknown address, so it does not reveal accounts.
-      }
-    }
+  if (!emailMode(c.env)) return c.json({ error: EMAIL_OFF_ERROR }, 503);
+  const user = await c.env.DB.prepare("SELECT id, name, email, email_verified, role FROM users WHERE email = ?").bind(email).first();
+  if (user && user.email_verified && user.role !== "removed" && user.email !== DEMO_EMAIL) {
+    // Whatever happens, the same answer as for an unknown address, so it does
+    // not reveal accounts.
+    await sendEmailCode(c, user, "reset");
   }
   return c.json({ ok: true });
 });
@@ -1060,16 +924,16 @@ app.post("/api/auth/password/reset", async c => {
   const weakPassword = passwordError(newPassword);
   if (weakPassword) return c.json({ error: weakPassword }, 400);
   const user = EMAIL_PATTERN.test(email)
-    ? await c.env.DB.prepare("SELECT id, totp_enabled, role FROM users WHERE email = ?").bind(email).first()
+    ? await c.env.DB.prepare("SELECT id, email_verified, role FROM users WHERE email = ?").bind(email).first()
     : null;
-  if (!user || !user.totp_enabled || user.role === "removed") {
+  if (!user || !user.email_verified || user.role === "removed") {
     return c.json({ error: emailCodeError("wrong") }, 400);
   }
   const result = await checkEmailCode(c.env.DB, user.id, "reset", body.code);
   if (result !== "ok") return c.json({ error: emailCodeError(result) }, 400);
   const hash = await hashPassword(newPassword);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?").bind(hash, user.id),
+    c.env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(hash, user.id),
     c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id)
   ]);
   return c.json({ ok: true });
@@ -1127,85 +991,6 @@ app.post("/api/me/profile", requireAuth, async c => {
     .bind(c.get("user").id)
     .first();
   return c.json(publicUser(user));
-});
-
-app.get("/api/me/recovery-codes", requireAuth, async c => {
-  const row = await c.env.DB
-    .prepare("SELECT COUNT(*) AS remaining FROM recovery_codes WHERE user_id = ? AND used_at IS NULL")
-    .bind(c.get("user").id)
-    .first();
-  return c.json({ recoveryCodesRemaining: row ? Number(row.remaining) : 0 });
-});
-
-app.post("/api/me/two-factor/reset", requireAuth, async c => {
-  if (!allowRequest(`two-factor-reset:${c.get("user").id}`, 5, 60 * 60 * 1000)) {
-    return c.json({ error: "Too many reset requests. Try again later." }, 429);
-  }
-  const body = await readBody(c);
-  const password = String(body.password || "");
-  const user = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(c.get("user").id).first();
-  if (!user || !(await verifyPassword(password, user.password_hash))) {
-    return c.json({ error: "That password is not correct." }, 401);
-  }
-  // The new secret waits as pending; the current one (and two-factor sign-in)
-  // stays active until /api/me/two-factor/confirm accepts a code from it.
-  const secret = generateTotpSecret();
-  await c.env.DB
-    .prepare("UPDATE users SET totp_pending_secret = ? WHERE id = ?")
-    .bind(secret, user.id)
-    .run();
-  const recoveryCodes = await replaceRecoveryCodes(c.env, user.id);
-  return c.json({ secret, otpauthUri: otpauthUri(user.email, secret), recoveryCodes });
-});
-
-app.post("/api/me/two-factor/confirm", requireAuth, async c => {
-  const userId = c.get("user").id;
-  if (!allowRequest(`two-factor-confirm:${userId}`, 10, 15 * 60 * 1000)) {
-    return c.json({ error: "Too many verification attempts. Try again later." }, 429);
-  }
-  const body = await readBody(c);
-  const user = await c.env.DB
-    .prepare("SELECT totp_pending_secret FROM users WHERE id = ?")
-    .bind(userId)
-    .first();
-  if (!user || !user.totp_pending_secret) {
-    return c.json({ error: "Start a new authenticator setup first." }, 400);
-  }
-  const matchedStep = await verifyTotpCode(user.totp_pending_secret, body.code, 0);
-  if (!matchedStep) {
-    return c.json({ error: "That code is not valid yet. Wait for the next code in your app and try again." }, 400);
-  }
-  const currentToken = await sha256Hex(getCookie(c, SESSION_COOKIE) || "");
-  const [activated] = await c.env.DB.batch([
-    c.env.DB.prepare(`
-      UPDATE users
-      SET totp_secret = totp_pending_secret, totp_pending_secret = '', totp_enabled = 1, totp_last_step = ?
-      WHERE id = ? AND totp_pending_secret = ?
-    `).bind(matchedStep, userId, user.totp_pending_secret),
-    // A new authenticator usually means a new or lost phone: sign out everywhere else.
-    c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ? AND changes() = 1")
-      .bind(userId, currentToken)
-  ]);
-  if (!activated?.meta?.changes) {
-    return c.json({ error: "This setup was replaced. Start a new authenticator setup." }, 409);
-  }
-  const updated = await c.env.DB.prepare(`SELECT ${USER_SELECT} FROM users WHERE id = ?`).bind(userId).first();
-  return c.json(publicUser(updated));
-});
-
-app.post("/api/me/recovery-codes", requireAuth, async c => {
-  if (!allowRequest(`recovery-codes:${c.get("user").id}`, 5, 60 * 60 * 1000)) {
-    return c.json({ error: "Too many recovery code requests. Try again later." }, 429);
-  }
-  const user = await c.env.DB
-    .prepare("SELECT totp_enabled FROM users WHERE id = ?")
-    .bind(c.get("user").id)
-    .first();
-  if (!user || !user.totp_enabled) {
-    return c.json({ error: "Set up your authenticator app before creating recovery codes." }, 400);
-  }
-  const recoveryCodes = await replaceRecoveryCodes(c.env, c.get("user").id);
-  return c.json({ recoveryCodes, recoveryCodesRemaining: recoveryCodes.length });
 });
 
 app.post("/api/me/password", requireAuth, async c => {
@@ -1716,7 +1501,7 @@ app.get("/api/dashboard", requireAuth, async c => {
       WHERE t.store_id = ? ORDER BY t.id DESC LIMIT 5
     `).bind(user.store_id).all(),
     openShiftRow(c.env.DB, user.id),
-    c.env.DB.prepare("SELECT COUNT(*) AS members FROM users WHERE store_id = ? AND role != 'removed' AND totp_enabled = 1")
+    c.env.DB.prepare("SELECT COUNT(*) AS members FROM users WHERE store_id = ? AND role != 'removed' AND email_verified = 1")
       .bind(user.store_id).first()
   ]);
   return c.json({
@@ -2013,7 +1798,7 @@ app.get("/api/team", requireAuth, requireOwner, async c => {
   const storeId = c.get("user").store_id;
   const [members, invites] = await Promise.all([
     c.env.DB.prepare(`
-      SELECT id, name, email, role, created_at, totp_enabled FROM users
+      SELECT id, name, email, role, created_at, email_verified FROM users
       WHERE store_id = ? AND role != 'removed' ORDER BY role = 'owner' DESC, name
     `).bind(storeId).all(),
     c.env.DB.prepare(`
@@ -2028,7 +1813,7 @@ app.get("/api/team", requireAuth, requireOwner, async c => {
       email: member.email,
       role: member.role,
       joinedAt: member.created_at,
-      setupComplete: Boolean(member.totp_enabled),
+      setupComplete: Boolean(member.email_verified),
       isYou: member.id === c.get("user").id
     })),
     invites: invites.results || []
@@ -2146,7 +1931,7 @@ const ADMIN_STORE_SELECT = `
   SELECT s.id, s.name, s.plan, s.trial_ends_at, s.paid_until, s.suspended_at, s.suspended_reason,
     s.created_at, s.created_at AS store_created_at,
     o.name AS owner_name, o.email AS owner_email, o.email_verified AS owner_email_verified,
-    (SELECT COUNT(*) FROM users m WHERE m.store_id = s.id AND m.role != 'removed' AND m.totp_enabled = 1) AS members,
+    (SELECT COUNT(*) FROM users m WHERE m.store_id = s.id AND m.role != 'removed' AND m.email_verified = 1) AS members,
     (SELECT COUNT(*) FROM transactions t WHERE t.store_id = s.id) AS transactions,
     (SELECT MAX(t.created_at) FROM transactions t WHERE t.store_id = s.id) AS last_activity
   FROM stores s LEFT JOIN users o ON o.id = s.owner_user_id`;
@@ -2201,7 +1986,7 @@ app.post("/api/admin/stores/:id/payments", ...adminOnly, async c => {
   if (!row) return c.json({ error: "Store not found." }, 404);
   const body = await readBody(c);
   const plan = planInfo(String(body.plan || ""));
-  if (!plan) return c.json({ error: "Choose Monthly, Annual or Lifetime." }, 400);
+  if (!plan) return c.json({ error: "Choose Monthly, Annual, 2 Years or Lifetime." }, 400);
   if (row.plan === "lifetime") return c.json({ error: "This store already has Lifetime." }, 400);
   const amountCents = body.amount === undefined || body.amount === null || body.amount === "" ? plan.priceCents : cents(body.amount);
   if (!Number.isSafeInteger(amountCents) || amountCents < 0 || amountCents > 100000000) {
@@ -2214,7 +1999,7 @@ app.post("/api/admin/stores/:id/payments", ...adminOnly, async c => {
   let paidUntil = null;
   if (plan.months) {
     const current = subscriptionFor(row, now);
-    const runningEnd = ["trial", "monthly", "annual"].includes(row.plan) && !row.suspended_at ? current.endsAt : null;
+    const runningEnd = ["trial", "monthly", "annual", "two_year"].includes(row.plan) && !row.suspended_at ? current.endsAt : null;
     paidUntil = addMonths(runningEnd && runningEnd > now ? runningEnd : now, plan.months);
   }
   const paidUntilSql = paidUntil ? sqlTimestamp(paidUntil) : null;
@@ -2234,7 +2019,7 @@ app.post("/api/admin/stores/:id/extend", ...adminOnly, async c => {
   if (!row) return c.json({ error: "Store not found." }, 404);
   const days = Number((await readBody(c)).days);
   if (!Number.isInteger(days) || days < 1 || days > 366) return c.json({ error: "Enter 1 to 366 days." }, 400);
-  if (!["trial", "monthly", "annual"].includes(row.plan)) {
+  if (!["trial", "monthly", "annual", "two_year"].includes(row.plan)) {
     return c.json({ error: `${planName(row.plan)} has no end date to extend.` }, 400);
   }
   const now = new Date();
@@ -2664,7 +2449,8 @@ app.all("*", async c => {
 // separate BACKUP_DB database as SQL that replays into a database with the
 // same migrations, and expired sign-in sessions are deleted. Sessions are
 // not backed up: they expire within a day. Backups do hold password hashes
-// and authenticator secrets, so BACKUP_DB must stay as private as DB.
+// (and, from before 2.17, authenticator secrets), so BACKUP_DB must stay as
+// private as DB.
 // scripts/backup.mjs lists the backups and downloads one as a .sql file.
 const BACKUP_SKIP_TABLES = new Set(["sessions", "d1_migrations", "sqlite_sequence"]);
 // D1 caps a value at 2 MB; parts stay well under it.

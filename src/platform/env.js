@@ -4,8 +4,9 @@
 //   BACKUP_DB_URL, BACKUP_DB_TOKEN         the nightly-backup database (Turso)
 //   PRODUCTION                             "1" blocks the seed demo account
 //   ADMIN_EMAILS                           comma-separated; see src/app.js
-//   RESEND_API_KEY, EMAIL_FROM             email codes; see src/app.js
-//   EMAIL_DEV_LOG                          "1" prints emails instead of sending
+//   SMTP_USER, SMTP_PASS                   Gmail address and app password that
+//                                          send sign-in codes; see src/app.js
+//   SMTP_HOST, SMTP_PORT, EMAIL_FROM       optional: another server, a sender
 //   UTC_OFFSET_MINUTES                     the stores' time zone (default Manila)
 //
 // openDatabase(url, token) is supplied by the host entry, so the hosted server
@@ -14,7 +15,9 @@ import { createAssets } from "./assets.js";
 import { D1Database } from "./d1.js";
 import { createRateLimiter } from "./rate-limit.js";
 
-const PASSED_THROUGH = ["PRODUCTION", "ADMIN_EMAILS", "RESEND_API_KEY", "EMAIL_FROM", "EMAIL_DEV_LOG", "UTC_OFFSET_MINUTES"];
+const PASSED_THROUGH = [
+  "PRODUCTION", "ADMIN_EMAILS", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "EMAIL_FROM", "UTC_OFFSET_MINUTES"
+];
 
 export function buildEnv({ getVar, openDatabase, readFile }) {
   const env = {

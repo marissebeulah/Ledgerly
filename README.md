@@ -27,7 +27,7 @@ npm run dev
 
 Open http://localhost:8787.
 
-With no settings, the data is in `.data/ledgerly.db` (and backups in `.data/ledgerly-backups.db`) on this computer, ignored by git. No API keys are needed: sign-in codes come from an authenticator app, and the demo account is password-only. `PRODUCTION` is off locally, so the demo account can sign in. Email is optional; with `EMAIL_DEV_LOG=1` (as in `.env.example`) each email is printed to the console instead of sent. `npm run nightly` runs the nightly job once.
+With no settings, the data is in `.data/ledgerly.db` (and backups in `.data/ledgerly-backups.db`) on this computer, ignored by git. No API keys are needed: without Gmail settings, each sign-in, sign-up or password-reset code is printed in the server's console instead of emailed, and the demo account is password-only. `PRODUCTION` is off locally, so the demo account can sign in. `npm run nightly` runs the nightly job once.
 
 ## Settings
 
@@ -39,7 +39,8 @@ The server reads environment variables (`.env.example` lists them all). Locally 
 | `BACKUP_DB_URL`, `BACKUP_DB_TOKEN` | The nightly-backup database, as private as the main one |
 | `PRODUCTION` | `1` on the hosted server: blocks the seed demo account |
 | `ADMIN_EMAILS` | Comma-separated emails that become Ledgerly admins (see below) |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Email codes (see below) |
+| `SMTP_USER`, `SMTP_PASS` | The Gmail address that emails sign-in codes, and its app password (see [Email](#email-sign-in-sign-up-and-password-reset-codes)); required on the hosted server |
+| `SMTP_HOST`, `SMTP_PORT`, `EMAIL_FROM` | Optional: another mail server (default `smtp.gmail.com`, port 465), and the sender (default `Ledgerly <SMTP_USER>`) |
 | `UTC_OFFSET_MINUTES` | The stores' time zone; default 480 (Philippines) |
 
 The database scripts read `.env`, or with `--env NAME` the file `.env.NAME`. Keep the Turso settings in `.env.turso` and add `--env turso` to work on the live databases.
@@ -50,7 +51,7 @@ Both have free plans with no card needed. Everything is done from this computer 
 
 1. **Tokens.** Turso: dashboard → **Settings → API Tokens → Create API Token**, saved as `TURSO_API_TOKEN`. Netlify: **User settings → Applications → Personal access tokens → New access token**, saved as `NETLIFY_AUTH_TOKEN`.
 2. **Databases.** `node scripts/setup-turso.mjs` creates `ledgerly` and `ledgerly-backups` in Ohio, next to Netlify's functions (they run in us-east-2 on the free plan, and every request makes several database queries) with a token for each, and writes them to `.env.turso`. Then `npm run db:migrate -- --env turso` (skip this when moving data from Cloudflare: see below) and `npm run test:db -- --env turso`, which checks the database layer against the real Turso database (it uses and drops two test tables).
-3. **Server.** `npm run deploy` creates the Netlify site on first use (`ledgerly.netlify.app`, or the next free name; its id is saved in `.env.deploy`), sets its environment variables from `.env.turso`, `PRODUCTION=1`, and `ADMIN_EMAILS` and the email settings from `.env.production` (or `.env`), then deploys `public/` and `netlify/functions` to production and prints the address. It installs the Netlify CLI into `.tools/netlify` (ignored by git) the first time.
+3. **Server.** `npm run deploy` creates the Netlify site on first use (`ledgerly.netlify.app`, or the next free name; its id is saved in `.env.deploy`), sets its environment variables from `.env.turso`, `PRODUCTION=1`, and `ADMIN_EMAILS` and the Gmail settings from `.env.production` (or `.env`), then deploys `public/` and `netlify/functions` to production and prints the address. It installs the Netlify CLI into `.tools/netlify` (ignored by git) the first time.
 4. **Check.** `npm run smoke -- https://<that address>`.
 
 Once set up, delete the two setup tokens in the Turso and Netlify dashboards if nothing else needs them, and make a new Netlify token when it is time to deploy again. The app's own database tokens in `.env.turso` stay.
@@ -60,13 +61,13 @@ Moving the existing data from Cloudflare is a separate, one-time step: see [Movi
 ## Updating a deployed app
 
 - **UI or server code change:** `npm run deploy`. The address stays the same, and the data stays in Turso.
-- **Schema change:** add a new file such as `migrations/0012_add_something.sql`, run `npm run db:migrate -- --env turso` (it applies only what is new, each file in its own transaction), then deploy.
+- **Schema change:** add a new file such as `migrations/0013_add_something.sql`, run `npm run db:migrate -- --env turso` (it applies only what is new, each file in its own transaction), then deploy. `npm run deploy` refuses to deploy while the Turso database is missing a migration.
 - Never edit a migration that has already been applied; it is recorded in the `d1_migrations` table and will not run again.
 - There is no script that seeds the deployed database: the demo account has a publicly known password, and `npm run db:sql` refuses the demo seed for anything but a local file. Should it ever get there, `PRODUCTION=1` still blocks it from signing in.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.16.3`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.18.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
-After a deploy, `npm run smoke -- https://<your address>` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, that pages, files and the API send the same security headers, and that every sign-in endpoint rejects a bad password or recovery code with 4xx instead of a server error. Without an address it checks the local server.
+After a deploy, `npm run smoke -- https://<your address>` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, that pages, files and the API send the same security headers, and that every sign-in endpoint rejects a bad password or code with 4xx instead of a server error. Without an address it checks the local server.
 
 GitHub runs the tests on every push and pull request (`.github/workflows/test.yml`): the receipt parser and fee rules, `npm run test:db` (the database layer, on a local file and on a stand-in Turso server built from Turso's published protocol), and `npm run test:hosted` (the two Netlify functions run end to end on that stand-in, behind a stand-in for Netlify's CDN that applies `public/_headers`: migrations, smoke test, sign-in, recording, voiding, export, static files and their headers, and the nightly backup).
 
@@ -77,12 +78,13 @@ Every store runs on a plan:
 | Plan | Price | Access |
 |---|---|---|
 | Free trial | free | 7 days from sign-up (`TRIAL_DAYS`) |
-| Monthly | ₱1,500 | 1 calendar month |
-| Annual | ₱16,200 (10% off 12 × Monthly) | 12 calendar months |
-| Lifetime | ₱25,000 | no end date |
+| Monthly | ₱499 | 1 calendar month |
+| Annual | ₱5,499 (8% off 12 × Monthly) | 12 calendar months |
+| 2 Years | ₱9,999 (17% off 24 × Monthly) | 24 calendar months |
+| Lifetime | ₱14,999 | no end date |
 | Free access | — | no end date, given by the admin |
 
-Prices, trial length and the grace period are set at the top of `src/app.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there.
+Prices, trial length and the grace period are set at the top of `src/app.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there. A new plan id also needs adding to the `plan` CHECK lists of the `stores` and `payments` tables (a table rebuild, as in `migrations/0013_two_year_plan.sql`).
 
 - A paid plan keeps recording for 3 days after it ends (`GRACE_DAYS`); a trial has no grace.
 - After that the store is **read-only**: people still sign in, view, print and export records and close their shift, but cannot record, void, sync balances, change wallets or fees, or invite cashiers. The server answers `402` with the reason.
@@ -110,17 +112,24 @@ From there: list and search every store; record a payment (plan, amount, method,
 
 For a customer who leaves and asks for their data to be removed: **Delete store** (type the store name to confirm) removes the store, its people, wallets, shifts and records, and its snapshots. Payments stay, as the platform's own sales records. Nightly backups still hold the data until they age out (up to six months), as the Privacy Policy says.
 
-## Email: sign-up codes and password reset
+## Email: sign-in, sign-up and password-reset codes
 
-With email set up, a new account confirms its email address with an 8-digit code before it is created (one person cannot start trial after trial with made-up addresses), and **Forgot password?** on the sign-in screen emails a code to set a new password. Signing in still needs the authenticator app, so a reset alone does not open a store.
+Ledgerly emails a 6-digit code for every sign-in (after the password), for every new account (the account exists only once its address is confirmed, so one person cannot start trial after trial with made-up addresses), and for **Forgot password?**. Mail goes out through Gmail's SMTP server (`src/platform/smtp.js`, no extra packages). To set it up:
 
-Ledgerly sends mail through [Resend](https://resend.com). To turn it on:
+1. Pick the Gmail account that sends the codes; a separate one just for Ledgerly is best. Turn on **2-Step Verification** for it (Google Account → **Security**).
+2. Create an app password: Google Account → **Security → 2-Step Verification → App passwords** (or https://myaccount.google.com/apppasswords), named for example `Ledgerly`. Google shows 16 letters once.
+3. Put both in `.env.production` (create it if needed; it is ignored by git), with `ADMIN_EMAILS`:
+   ```
+   SMTP_USER=yourshop@gmail.com
+   SMTP_PASS=abcd efgh ijkl mnop
+   ```
+4. `npm run deploy`. It stops if either is missing, because nobody could sign in without them.
 
-1. Create a Resend account and verify a domain you own (Resend shows the DNS records to add).
-2. Create an API key and put it in `.env.production` as `RESEND_API_KEY` (create the file if needed; it is ignored by git).
-3. Set `EMAIL_FROM` there too, for example `Ledgerly <no-reply@your-domain.com>`, with `ADMIN_EMAILS`, then run `npm run deploy`.
+Codes go out as `Ledgerly <SMTP_USER>`; set `EMAIL_FROM` for another name (Gmail only sends from the account's own address or its verified aliases). A normal Gmail account sends about 500 emails a day; past that, Google pauses sending for a day and nobody can get a sign-in code, so a busy platform should move to Google Workspace (2,000 a day) or another SMTP service through `SMTP_HOST` and `SMTP_PORT` (TLS from the first byte, as on port 465; STARTTLS on port 587 is not supported). Changing the Google account's password revokes its app passwords: make a new one and deploy again.
 
-Until both are set, sign-up works as before without an email code, and password reset tells people to contact support. **Ledgerly admin → Payment details** shows whether email is ready. On a local dev server, `EMAIL_DEV_LOG=1` in `.env` prints each email to the console instead of sending it.
+Each code works for 15 minutes and once; five wrong tries use it up, and a new one can be asked for once a minute. **Ledgerly admin → Payment details** shows whether email is set up. On a local dev server without Gmail settings, each email's text is printed to the console instead of sent; `npm run dev` reads `.env`, so with `SMTP_USER` and `SMTP_PASS` there it sends real emails.
+
+Each email has a designed HTML version (Ledgerly header, the code in a large box, and for sign-in and reset the time and device that asked for it) and a plain-text version for mail apps that show text only. The wording and design are in `src/platform/email-template.js`. `npm run preview:emails` writes the three emails with sample details to `.data/email-previews/` to open in a browser, without sending anything.
 
 ## Terms and Privacy
 
@@ -135,7 +144,7 @@ npm run db:backups -- --env turso                      # list the backups
 npm run db:backups -- --env turso --day 2026-12-04     # download one to .d1-export/backup-2026-12-04.sql
 ```
 
-To restore, take a copy of the current data first (`npm run db:export -- --env turso`), then replay the file: `npm run db:sql -- .d1-export/backup-2026-12-04.sql --env turso`. It replaces every table it holds, and everyone signs in again. Backups include password hashes and authenticator secrets, so keep the files private (`.d1-export/` is ignored by git). Turso also keeps its own point-in-time restore (one day on the free plan). The backups database is in the same Turso account; for a copy outside it, download one now and then.
+To restore, take a copy of the current data first (`npm run db:export -- --env turso`), then replay the file: `npm run db:sql -- .d1-export/backup-2026-12-04.sql --env turso`. It replaces every table it holds, and everyone signs in again. Backups include password hashes (and, from before 2.17, authenticator secrets), so keep the files private (`.d1-export/` is ignored by git). Turso also keeps its own point-in-time restore (one day on the free plan). The backups database is in the same Turso account; for a copy outside it, download one now and then.
 
 ## Rolling back a bad deploy
 
@@ -175,37 +184,29 @@ The seed creates an account with a publicly known password and no second factor,
 
 ## Account security
 
-Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly then shows a QR code: scan it with any authenticator app (Google Authenticator, Authy, Microsoft Authenticator, 1Password, …) and enter the 6-digit code it displays. The account exists only once that code is confirmed, and every future sign-in asks for the current code after the password. An account whose setup was started but never confirmed cannot sign in with the password alone; signing up again with the same email and password shows a new QR code.
+Select **Create a new account** on the sign-in screen and choose a password of at least 12 characters. Ledgerly emails a 6-digit code to the address; the account (and, for an owner, the store) exists only once that code is entered. Every sign-in then asks for the password and, after it, a new 6-digit code emailed to the account's address, so a stolen password alone does not open a store. **Send a new code** on either code screen emails another one, at most once a minute. An account whose sign-up was never confirmed cannot sign in; signing up again with the same email and password sends a new code.
 
-This is a standard TOTP (RFC 6238) second factor, implemented with WebCrypto on the server:
+- Codes are random, stored only as SHA-256 hashes in `email_codes`, work for 15 minutes, and work once. Five wrong tries use a code up; only a new one works then.
+- Asking for a sign-in code needs the right password, and entering it needs the password again, so nobody can fill an inbox or guess codes with the email address alone.
+- The sign-in email says what to do if you did not just sign in: someone else knows the password, so change it.
+- No SMS provider and no per-code cost. The phone number is optional profile information; it is never used for verification.
 
-- No SMS provider, no API keys, no per-code cost, no phone number required.
-- The shared secret is generated on the server and stored in the `users` table; the code is computed by the server and compared against the app's code within a ±30-second window.
-- A code can only be used once: the counter step of every accepted code is recorded in `totp_last_step` and older steps are rejected, so a code cannot be replayed.
-- Phone number is optional and is stored only as profile information; it is never used for verification.
+Before 2.17 the second factor was an authenticator app with backup recovery codes. Migration `0012_email_sign_in.sql` moves every account that had finished authenticator setup to emailed codes and deletes the recovery codes; nothing changes for the person except the code now arrives by email.
 
-### Recovery codes
+Signing up again with an email whose sign-up is unconfirmed is refused unless the password matches that sign-up, or it is empty with no wallet details or transactions. This stops anyone who knows the email from taking over a pending cashier's seat.
 
-Enrollment also issues eight one-time backup codes, shown once under the QR code. They are stored only as SHA-256 hashes, are case-insensitive, and each one stops working after a single use. On the sign-in code screen, **Use a recovery code instead** swaps the 6-digit field for a backup code, and the toast afterwards reports how many codes are left.
+### Lost access to the email
 
-Codes are shown only once, so save them when they appear. If they are lost, **Backup recovery codes** in **Profile & Security** issues a fresh set and invalidates the old ones (limited to 5 requests per hour); the button also shows how many unused codes remain. Signing up again with the same email before confirming enrollment restarts setup with new codes.
-
-Changing phones? **Replace authenticator app** in the same menu asks for your password, then shows a new QR code and a new set of recovery codes. The new secret is held as pending: two-factor sign-in stays on and the old entry in your authenticator app keeps working until the new code is confirmed. Confirming it switches over and signs out every other device.
-
-Signing up again with an email whose account has no second factor is refused unless the password matches that account, or the account is an empty signup with no wallet details or transactions. This stops anyone who knows the email from re-enrolling the account and taking over its ledger.
-
-### If everything is lost
-
-With the authenticator app gone and every recovery code used, sign-in is blocked. Recover the account by clearing the second factor directly in the database, for example:
+The email account is now the key to the store: with the password and the inbox, anyone can sign in, and with the inbox alone, **Forgot password?** sets a new password. Keep the inbox itself protected (a strong password and Google's 2-Step Verification). If someone can no longer reach their email address, an admin can move the account to a new one in the database:
 
 ```bash
 npm run db:sql -- --env turso \
-  --command "UPDATE users SET totp_secret = '', totp_enabled = 0 WHERE email = 'you@example.com'"
+  --command "UPDATE users SET email = 'new@example.com' WHERE email = 'old@example.com'"
 ```
 
-Then sign in with the password alone and choose **Replace authenticator app** (or register the same email again **with the same password**) to enroll a new authenticator. Until that is done the account signs in with its password only, so finish it right away. Deleting the account's rows also works, at the cost of its transaction history.
+Then they sign in with their password and receive the code at the new address. Check that the person asking really owns the account before doing this.
 
-The dashboard shows a **Sign-in protection** strip with the authenticator status and how many backup codes are left; it turns amber at two codes or fewer and red at zero. **Manage** opens the same account sheet. The profile, second-factor status, recovery codes, authenticator replacement, password change, and sign-out controls are in the top-right avatar menu. Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes revoke other active sessions.
+The profile, password change, and sign-out controls are in the top-right avatar menu (**Profile & Security**). Passwords cannot be viewed; they are stored as PBKDF2-SHA256 hashes. Password changes and password resets sign out the account's other devices.
 
 `PRODUCTION=1` on the hosted server disables the local demo account should it ever exist in the database. Sign-in requests also pass a rate limiter (`AUTH_LIMITER`, `src/platform/rate-limit.js`): 20 a minute per IP address and sign-in step, after which the app answers "Too many attempts. Wait a minute and try again." It counts in each server instance's memory, alongside the per-account limits in `src/app.js`.
 
@@ -305,7 +306,7 @@ A record entered by mistake (a duplicate, a wrong amount) can be voided from the
 
 Each account belongs to a store. The person who signs up without an invite code becomes the store's **owner**; migration `0007_stores_shifts_offline.sql` made every existing account the owner of its own store, with its wallet, fees and ledger unchanged.
 
-The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, and sets up their own password and authenticator. Codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallets and ledger; only the owner can turn wallets on or off and change their details, QR codes, fees and the team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
+The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, sets their own password, and confirms the code emailed to them. Invite codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallets and ledger; only the owner can turn wallets on or off and change their details, QR codes, fees and the team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
 
 ## Recording while offline
 

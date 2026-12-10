@@ -145,8 +145,11 @@ await expect("service worker serves", "/service-worker.js", {}, response =>
   response.status === 200 && /addEventListener\(\s*["']fetch["']/.test(response.body) ? true : "no fetch handler"
 );
 
-await expect("security strip is present in bundle", "/app.js", {}, response =>
-  response.body.includes("securityStripText") ? true : "strip markup missing"
+await expect("sign-in and sign-up ask for an emailed code", "/app.js", {}, response =>
+  ["function showSignInVerification", "function showSignupEmailCode", "/api/auth/register/confirm"].every(part => response.body.includes(part)) &&
+  !response.body.includes("/api/me/two-factor")
+    ? true
+    : "an email-code screen is missing, or the retired authenticator screens are still in the bundle"
 );
 
 await expect("GCash wallet flow is present without bank/top-up UI", "/app.js", {}, response =>
@@ -227,10 +230,6 @@ await expect("anonymous /api/me is rejected", "/api/me", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
 
-await expect("anonymous recovery-code count is rejected", "/api/me/recovery-codes", {}, response =>
-  response.status === 401 ? true : `expected 401, got ${response.status}`
-);
-
 await expect("cash-in calculator, offline queue, shifts and team are in the bundle", "/app.js", {}, response =>
   response.status === 200 &&
   response.body.includes("computeCashInPlan") &&
@@ -283,14 +282,6 @@ for (const [name, path, method] of [
     : {}, response => response.status === 401 ? true : `expected 401, got ${response.status}`);
 }
 
-await expect("anonymous authenticator confirm is rejected", "/api/me/two-factor/confirm", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ code: "000000" })
-}, response =>
-  response.status === 401 ? true : `expected 401, got ${response.status}`
-);
-
 await expect("anonymous dashboard is rejected", "/api/dashboard", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
@@ -319,12 +310,13 @@ await expect("top-up API is removed", "/api/topup", {}, response =>
 
 for (const [name, path] of [
   ["bad password is rejected", "/api/auth/login"],
-  ["bad recovery code is rejected", "/api/auth/login/recovery"]
+  ["bad sign-in code is rejected", "/api/auth/login/verify"],
+  ["bad sign-up code is rejected", "/api/auth/register/confirm"]
 ]) {
   await expect(name, path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "smoke-test@example.com", password: "definitely-wrong", code: "WRONGCODE1" })
+    body: JSON.stringify({ email: "smoke-test@example.com", password: "definitely-wrong", code: "000000" })
   }, response =>
     response.status === 401 || response.status === 400 ? true : `expected 400/401, got ${response.status}`
   );

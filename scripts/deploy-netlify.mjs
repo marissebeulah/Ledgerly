@@ -6,8 +6,11 @@
 // 1. Finds the site (NETLIFY_SITE_ID in .env.deploy), or creates one on first
 //    use with a free name (ledgerly, ledgerly-app, ...) and saves its id there.
 // 2. Sets the site's environment variables: the databases from .env.turso,
-//    PRODUCTION=1, and ADMIN_EMAILS / RESEND_API_KEY / EMAIL_FROM /
-//    UTC_OFFSET_MINUTES from .env.production if that file exists, else .env.
+//    PRODUCTION=1, and ADMIN_EMAILS / SMTP_USER / SMTP_PASS / SMTP_HOST /
+//    SMTP_PORT / EMAIL_FROM / UTC_OFFSET_MINUTES from .env.production if that
+//    file exists, else .env. Without SMTP_USER and SMTP_PASS nobody could get
+//    a sign-in code, so it stops. It also stops if the Turso database is
+//    missing a migration (npm run db:migrate -- --env turso).
 // 3. Deploys public/ and netlify/functions to production with the Netlify
 //    CLI (kept outside the project in .tools/netlify; installed on first use)
 //    and prints the address.
@@ -15,8 +18,10 @@
 // Needs NETLIFY_AUTH_TOKEN in .env.deploy (Netlify: User settings >
 // Applications > Personal access tokens). .env.* files are ignored by git.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
+import { D1Database } from "../src/platform/d1.js";
+import { openDatabase } from "../src/platform/open-node.js";
 
 const CLI_VERSION = "27.23.0";
 const CLI = ".tools/netlify/node_modules/netlify-cli/bin/run.js";
@@ -53,8 +58,22 @@ for (const key of ["LEDGERLY_DB_URL", "LEDGERLY_DB_TOKEN", "BACKUP_DB_URL", "BAC
 }
 const local = readEnvFile(existsSync(".env.production") ? ".env.production" : ".env");
 const vars = { ...turso, PRODUCTION: "1", AWS_LAMBDA_JS_RUNTIME: "nodejs24.x" };
-for (const key of ["ADMIN_EMAILS", "RESEND_API_KEY", "EMAIL_FROM", "UTC_OFFSET_MINUTES"]) {
+for (const key of ["ADMIN_EMAILS", "SMTP_USER", "SMTP_PASS", "SMTP_HOST", "SMTP_PORT", "EMAIL_FROM", "UTC_OFFSET_MINUTES"]) {
   if (local[key]) vars[key] = local[key];
+}
+if (!vars.SMTP_USER || !vars.SMTP_PASS) {
+  throw new Error(`Put SMTP_USER (the Gmail address) and SMTP_PASS (its app password) in ${existsSync(".env.production") ? ".env.production" : ".env"} first: every sign-in needs an emailed code. See "Email" in the README.`);
+}
+
+// The live database must have every migration before the new server runs.
+{
+  const database = new D1Database(openDatabase(turso.LEDGERLY_DB_URL, turso.LEDGERLY_DB_TOKEN));
+  const { results } = await database.prepare("SELECT name FROM d1_migrations").all();
+  const applied = new Set(results.map(row => row.name));
+  const missing = readdirSync("migrations").filter(name => /^\d+_.*\.sql$/.test(name) && !applied.has(name));
+  if (missing.length) {
+    throw new Error(`The Turso database is missing ${missing.join(", ")}. Run npm run db:migrate -- --env turso first.`);
+  }
 }
 
 // 1. The site.
