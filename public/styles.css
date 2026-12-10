@@ -832,6 +832,10 @@ body.modal-open { overflow: hidden; overscroll-behavior: none; }
 .report-note { margin:0; padding:10px 12px; border-radius:12px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:11px; line-height:1.45; }
 .report-note[hidden], .review-plan[hidden] { display:none; }
 .review-plan { margin:0 0 12px; padding:10px 12px; border-radius:12px; background:var(--teal-soft); color:#0f766e; font-size:12px; font-weight:700; line-height:1.45; }
+.review-warning { display:flex; gap:8px; align-items:flex-start; margin:0 0 12px; padding:10px 12px; border-radius:12px; border:1px solid #fde68a; background:#fffbeb; color:#92400e; font-size:12px; line-height:1.45; }
+.review-warning .icon { flex:0 0 18px; width:18px; height:18px; margin-top:1px; }
+.review-alert { border-color:#fde68a; background:#fffbeb; }
+.review-alert .alert-icon { color:#b45309; }
 .review-plan.mismatch { background:#fffbeb; color:#92400e; border:1px solid #fde68a; }
 .invite-code-card { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; padding:14px; border-radius:14px; border:1px dashed var(--navy); background:var(--blue-wash); text-align:center; }
 .invite-code-card span, .invite-code-card p { font-size:11px; color:var(--muted); margin:0; }

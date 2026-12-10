@@ -3,7 +3,7 @@ const toast = document.getElementById("toast");
 const modalBackdrop = document.getElementById("modalBackdrop");
 const bottomSheet = document.getElementById("bottomSheet");
 let lastFocusedElement = null;
-const APP_VERSION = "2.18.0";
+const APP_VERSION = "2.19.0";
 
 // The four wallets a store can run. Each one works the same way: its own
 // account, QR, synced balance and service fees. `rail` on a transaction is the
@@ -323,6 +323,15 @@ function dashboardView() {
         </div>
       </section>
 
+      ${owner ? `<section class="alert-card review-alert" id="reviewAlert" hidden>
+        <div class="alert-icon">${icon("visibility")}</div>
+        <div class="alert-copy">
+          <div class="alert-copy-head"><span>Check your cashiers’ changes</span></div>
+          <p id="reviewAlertText"></p>
+          <div class="alert-actions"><button class="button small" type="button" id="reviewAlertButton">${icon("visibility")} Review</button></div>
+        </div>
+      </section>` : ""}
+
       <section class="shift-card card" id="shiftCard">
         <div class="shift-card-copy"><strong>Cash drawer</strong><span>Loading your shift…</span></div>
       </section>
@@ -343,7 +352,8 @@ function dashboardView() {
         ${owner
           ? `<button class="button" type="button" id="editWalletButton">${icon("account_balance_wallet")} Wallets</button>
              <button class="button" type="button" id="editFeesButton">${icon("payments")} Service fees</button>
-             <button class="button" type="button" id="teamButton">${icon("manage_accounts")} Team</button>`
+             <button class="button" type="button" id="teamButton">${icon("manage_accounts")} Team</button>
+             <button class="button" type="button" id="reviewButton">${icon("visibility")} Voids &amp; balance changes</button>`
           : `<button class="button" type="button" id="shiftHistoryButton">${icon("receipt_long")} My shifts</button>`}
       </section>
 
@@ -602,8 +612,8 @@ function ledgerView() {
           <option value="highest">Highest amount</option>
           <option value="lowest">Lowest amount</option>
         </select>
-        <button class="button" type="button" id="printReportButton" disabled>${icon("print")} Print Report</button>
-        <button class="button" type="button" id="exportButton">${icon("download")} Export</button>
+        ${isOwner() ? `<button class="button" type="button" id="printReportButton" disabled>${icon("print")} Print Report</button>
+        <button class="button" type="button" id="exportButton">${icon("download")} Export</button>` : ""}
       </div>
       <div class="ledger-totals card">
         <div class="ledger-total"><span>Cash-In · sent</span><strong id="reportCashIn">₱0.00</strong></div>
@@ -642,7 +652,10 @@ function formatReportRange(from, to) {
 }
 
 function canVoid(row) {
-  return !row.voided_at && (isOwner() || row.user_id === state.user?.id);
+  if (row.voided_at) return false;
+  if (isOwner()) return true;
+  const shift = state.dashboard?.shift;
+  return row.user_id === state.user?.id && Boolean(row.shift_id) && row.shift_id === shift?.id;
 }
 
 function transactionCard(row) {
@@ -706,6 +719,8 @@ function bindView(view) {
     document.getElementById("editFeesButton")?.addEventListener("click", openFeeSettings);
     document.getElementById("setupWalletButton")?.addEventListener("click", openWalletSettings);
     document.getElementById("teamButton")?.addEventListener("click", openTeam);
+    document.getElementById("reviewButton")?.addEventListener("click", openReview);
+    document.getElementById("reviewAlertButton")?.addEventListener("click", openReview);
     document.getElementById("shiftHistoryButton")?.addEventListener("click", openShiftHistory);
   }
 
@@ -781,6 +796,77 @@ function paintDashboard(data) {
   }
   paintShiftCard(data.shift || null);
   paintSubscriptionBanner(data.subscription);
+  paintReviewAlert(data.review);
+}
+
+// Owner only: cashier voids and balance changes since the owner last looked.
+function paintReviewAlert(review) {
+  const alert = document.getElementById("reviewAlert");
+  if (!alert) return;
+  const voids = Number(review?.voids) || 0;
+  const changes = Number(review?.balanceChanges) || 0;
+  alert.hidden = !voids && !changes;
+  const parts = [];
+  if (voids) parts.push(`${voids} voided record${voids === 1 ? "" : "s"}`);
+  if (changes) parts.push(`${changes} wallet balance change${changes === 1 ? "" : "s"}`);
+  const text = document.getElementById("reviewAlertText");
+  if (text) text.textContent = `${parts.join(" and ")} by your team since you last checked. Make sure each one was a real mistake, not missing money.`;
+}
+
+async function openReview() {
+  openModal(`
+    <div class="sheet-header"><div><h3>Voids &amp; balance changes</h3><span class="eyebrow">Last 30 days · newest first</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <div id="reviewBody"><div class="demo-login">Loading…</div></div>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  const body = bottomSheet.querySelector("#reviewBody");
+  let data;
+  try {
+    const response = await fetch("/api/review");
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Could not load the review.");
+  } catch (error) {
+    body.innerHTML = `<div class="demo-login">${escapeHtml(navigator.onLine === false ? "You are offline. This loads when you reconnect." : error.message)}</div>`;
+    return;
+  }
+  const seenAt = data.seenAt ? parseUtc(data.seenAt) : null;
+  const isNew = (value, userId) => userId !== data.ownerUserId && (!seenAt || parseUtc(value) > seenAt);
+  const newBadge = '<span class="shift-badge short">New</span>';
+  const voids = data.voids || [];
+  const changes = data.balanceChanges || [];
+  body.innerHTML = `
+    <p class="auth-help" style="margin-top:0">A void puts the amount back on the wallet’s recorded balance and takes it out of the drawer count, and a balance change replaces the recorded balance. Both are normal for fixing mistakes, but they can also hide missing money, so check the ones you did not expect.</p>
+    <div class="section-title" style="margin:12px 0 8px"><h3>Voided records</h3></div>
+    <div class="shift-list">${voids.length ? voids.map(row => {
+      return `<article class="shift-row">
+        <div class="shift-row-main">
+          <strong>${escapeHtml(row.voided_by_name || "Someone")} voided ${escapeHtml(recordKind(row) === "load" ? "a load" : row.type === "in" ? "a cash-in" : "a cash-out")} of ${peso(row.amount_cents / 100)}</strong>
+          <span>“${escapeHtml(row.void_reason)}” · ${escapeHtml(formatStoreTime(row.voided_at))}</span>
+          <span>${escapeHtml(row.reference)} · recorded by ${escapeHtml(row.recorded_by || "—")} ${escapeHtml(formatStoreTime(row.created_at))} · ${escapeHtml(row.customer_name)} · cash ${signedPeso(row.cash_cents)}</span>
+        </div>
+        ${isNew(row.voided_at, row.voided_by) ? newBadge : ""}
+      </article>`;
+    }).join("") : '<div class="demo-login">No voids in the last 30 days.</div>'}</div>
+    <div class="section-title" style="margin:16px 0 8px"><h3>Wallet balance changes</h3></div>
+    <div class="shift-list">${changes.length ? changes.map(row => {
+      const difference = row.old_cents === null ? null : row.new_cents - row.old_cents;
+      return `<article class="shift-row">
+        <div class="shift-row-main">
+          <strong>${escapeHtml(row.user_name || "Someone")} set ${escapeHtml(row.wallet)} to ${peso(row.new_cents / 100)}</strong>
+          <span>${row.old_cents === null ? "First balance" : `Was ${peso(row.old_cents / 100)} · ${difference > 0 ? "+" : "−"}${peso(Math.abs(difference) / 100)}`} · ${escapeHtml(formatStoreTime(row.created_at))}</span>
+        </div>
+        ${isNew(row.created_at, row.user_id) ? newBadge : ""}
+      </article>`;
+    }).join("") : '<div class="demo-login">No balance changes in the last 30 days.</div>'}</div>
+  `;
+  // Opening the review counts as checking it: the dashboard alert clears.
+  try {
+    await fetch("/api/review/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (state.dashboard) state.dashboard.review = { voids: 0, balanceChanges: 0 };
+    paintReviewAlert(null);
+  } catch {
+    // Offline: the alert stays until the next look.
+  }
 }
 
 async function loadAccountDashboard() {
@@ -1205,7 +1291,23 @@ function updateReviewPreview(type) {
   }
 }
 
+// A cashier records only during a shift, so every record counts in a drawer
+// check. The server refuses otherwise; this says so before anything is typed.
+function needsShiftFirst() {
+  if (isOwner() || state.dashboard?.shift) return false;
+  openModal(`
+    <div class="sheet-header"><div><h3>Open a shift first</h3><span class="eyebrow">Cash drawer</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
+    <p class="auth-help" style="margin-top:0">Count the cash in the drawer and open your shift before recording. Ledgerly then knows how much cash should be in the drawer when you close.</p>
+    ${state.offline ? '<p class="login-error">You are offline. Reconnect to open a shift.</p>' : ""}
+    <button class="button primary" type="button" style="width:100%" id="needsShiftOpen"${state.offline ? " disabled" : ""}>${icon("payments")} Open shift</button>
+  `);
+  bottomSheet.querySelector("[data-close]").addEventListener("click", closeModal);
+  bottomSheet.querySelector("#needsShiftOpen").addEventListener("click", openShiftSheet);
+  return true;
+}
+
 function openTransactionReview(type, parsed) {
+  if (needsShiftFirst()) return;
   const isLoad = type === "load";
   const isIn = type === "in" || isLoad;
   const words = kindWords(type);
@@ -1228,6 +1330,7 @@ function openTransactionReview(type, parsed) {
   openModal(`
     <div class="sheet-header"><div><h3>${words.review}</h3><span class="eyebrow">${W()} · ${eyebrow}</span></div><button class="sheet-close" data-close>${icon("close")}</button></div>
     <p class="review-plan" id="reviewPlanNote" hidden></p>
+    ${isIn ? "" : `<p class="review-warning">${icon("warning")}<span><strong>Before you hand out cash,</strong> open <strong>your own</strong> ${W()} app and check that the money has arrived. A screenshot or text from the customer is not proof: it can be edited or faked.</span></p>`}
     <div class="form-card card" style="box-shadow:none;border:0;padding:0">
       ${isLoad ? `<div class="field"><label for="reviewProductInput">Load / promo</label><div class="input-wrap">${icon("phone_iphone")}<input id="reviewProductInput" maxlength="80" autocomplete="off" value="${escapeHtml(product)}" placeholder="e.g. Regular load, GOSURF50"></div></div>` : ""}
       <div class="field"><label for="reviewAmountInput">Amount on receipt</label><div class="input-wrap amount-input"><span class="currency">PHP</span><input id="reviewAmountInput" inputmode="decimal" autocomplete="off" aria-label="Amount on receipt" value="${parsedAmount ? parsedAmount.toFixed(2) : ""}" placeholder="0.00"></div>${isLoad ? `<small class="fee-rule-hint">The load price, without ${W()}’s convenience fee.</small>` : ""}</div>

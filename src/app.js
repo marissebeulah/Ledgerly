@@ -1324,15 +1324,27 @@ app.post("/api/wallet/balance", requireAuth, requireWritable, async c => {
   if (!Number.isSafeInteger(balanceCents) || balanceCents < 0 || balanceCents > MAX_WALLET_BALANCE_CENTS) {
     return c.json({ error: `Enter the balance shown in your ${provider.name} app.` }, 400);
   }
-  const storeId = c.get("user").store_id;
-  await c.env.DB.prepare(`
-    INSERT INTO wallets (store_id, provider, balance_cents, balance_synced_at, created_at, updated_at)
-    VALUES (?, ?, ?, datetime('now'), datetime('now'), datetime('now'))
-    ON CONFLICT(store_id, provider) DO UPDATE SET
-      balance_cents = excluded.balance_cents,
-      balance_synced_at = excluded.balance_synced_at,
-      updated_at = datetime('now')
-  `).bind(storeId, provider.id, balanceCents).run();
+  const user = c.get("user");
+  const storeId = user.store_id;
+  // The change is logged first (with the balance before it) in the same
+  // transaction, so the owner can see who changed a balance and from what.
+  // A sync that keeps the same balance is not logged.
+  await c.env.DB.batch([
+    c.env.DB.prepare(`
+      INSERT INTO wallet_balance_changes (store_id, provider, user_id, old_cents, new_cents)
+      SELECT ?1, ?2, ?3, old.balance_cents, ?4
+      FROM (SELECT (SELECT balance_cents FROM wallets WHERE store_id = ?1 AND provider = ?2) AS balance_cents) AS old
+      WHERE old.balance_cents IS NULL OR old.balance_cents != ?4
+    `).bind(storeId, provider.id, user.id, balanceCents),
+    c.env.DB.prepare(`
+      INSERT INTO wallets (store_id, provider, balance_cents, balance_synced_at, created_at, updated_at)
+      VALUES (?, ?, ?, datetime('now'), datetime('now'), datetime('now'))
+      ON CONFLICT(store_id, provider) DO UPDATE SET
+        balance_cents = excluded.balance_cents,
+        balance_synced_at = excluded.balance_synced_at,
+        updated_at = datetime('now')
+    `).bind(storeId, provider.id, balanceCents)
+  ]);
   const wallet = await loadWallet(c.env.DB, storeId, provider.id);
   return c.json({ wallet: publicWallet(wallet) });
 });
@@ -1341,7 +1353,7 @@ app.post("/api/wallet/balance", requireAuth, requireWritable, async c => {
 
 const TRANSACTION_COLUMNS = `
   t.reference, t.type, t.rail, t.customer_name, t.mobile, t.amount_cents, t.fee_cents, t.cash_cents, t.wallet_fee_cents,
-  t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id, t.category, t.product,
+  t.status, t.created_at, t.receipt_reference, t.voided_at, t.void_reason, t.user_id, t.category, t.product, t.shift_id,
   COALESCE(u.name, '') AS recorded_by, COALESCE(v.name, '') AS voided_by_name`;
 
 const TRANSACTION_FROM = `
@@ -1492,7 +1504,7 @@ app.get("/api/shifts", requireAuth, async c => {
 app.get("/api/dashboard", requireAuth, async c => {
   const user = c.get("user");
   const today = localDate(c.env);
-  const [wallets, todayTotals, recent, shiftRow, team] = await Promise.all([
+  const [wallets, todayTotals, recent, shiftRow, team, review] = await Promise.all([
     loadWallets(c.env.DB, user.store_id),
     ledgerTotals(c.env.DB, ["t.store_id = ?", "t.created_at >= ?", "t.created_at < ?"],
       [user.store_id, localDayStartUtc(c.env, today), localDayStartUtc(c.env, nextDay(today))]),
@@ -1502,7 +1514,8 @@ app.get("/api/dashboard", requireAuth, async c => {
     `).bind(user.store_id).all(),
     openShiftRow(c.env.DB, user.id),
     c.env.DB.prepare("SELECT COUNT(*) AS members FROM users WHERE store_id = ? AND role != 'removed' AND email_verified = 1")
-      .bind(user.store_id).first()
+      .bind(user.store_id).first(),
+    user.role === "owner" ? reviewCounts(c.env.DB, user.store_id) : null
   ]);
   return c.json({
     wallets,
@@ -1513,8 +1526,67 @@ app.get("/api/dashboard", requireAuth, async c => {
     recentTransactions: recent.results || [],
     shift: await describeShift(c.env.DB, shiftRow),
     teamSize: team ? Number(team.members) : 1,
-    subscription: publicSubscription(c.get("subscription"))
+    subscription: publicSubscription(c.get("subscription")),
+    review
   });
+});
+
+/* ---------- owner review: voids and balance changes ---------- */
+
+// How far back the review looks.
+const REVIEW_DAYS = 30;
+
+// Voids and balance changes made by anyone but the owner since the owner last
+// opened the review (at most REVIEW_DAYS back).
+async function reviewCounts(db, storeId) {
+  const row = await db.prepare(`
+    WITH store AS (
+      SELECT owner_user_id, MAX(COALESCE(review_seen_at, ''), datetime('now', '-${REVIEW_DAYS} days')) AS since
+      FROM stores WHERE id = ?1
+    )
+    SELECT
+      (SELECT COUNT(*) FROM transactions t, store
+        WHERE t.store_id = ?1 AND t.voided_at > store.since AND t.voided_by != store.owner_user_id) AS voids,
+      (SELECT COUNT(*) FROM wallet_balance_changes b, store
+        WHERE b.store_id = ?1 AND b.created_at > store.since AND COALESCE(b.user_id, 0) != store.owner_user_id) AS balance_changes
+  `).bind(storeId).first();
+  return { voids: Number(row?.voids) || 0, balanceChanges: Number(row?.balance_changes) || 0 };
+}
+
+// The last REVIEW_DAYS of voids and balance changes, by everyone, newest first.
+app.get("/api/review", requireAuth, requireOwner, async c => {
+  const storeId = c.get("user").store_id;
+  const since = `-${REVIEW_DAYS} days`;
+  const [store, voids, changes] = await Promise.all([
+    c.env.DB.prepare("SELECT owner_user_id, review_seen_at FROM stores WHERE id = ?").bind(storeId).first(),
+    c.env.DB.prepare(`
+      SELECT ${TRANSACTION_COLUMNS}, t.voided_by ${TRANSACTION_FROM}
+      WHERE t.store_id = ? AND t.voided_at > datetime('now', ?)
+      ORDER BY t.voided_at DESC LIMIT 100
+    `).bind(storeId, since).all(),
+    c.env.DB.prepare(`
+      SELECT b.provider, b.user_id, b.old_cents, b.new_cents, b.created_at, COALESCE(u.name, '') AS user_name
+      FROM wallet_balance_changes b LEFT JOIN users u ON u.id = b.user_id
+      WHERE b.store_id = ? AND b.created_at > datetime('now', ?)
+      ORDER BY b.id DESC LIMIT 100
+    `).bind(storeId, since).all()
+  ]);
+  return c.json({
+    days: REVIEW_DAYS,
+    ownerUserId: store?.owner_user_id ?? null,
+    seenAt: store?.review_seen_at || null,
+    voids: voids.results || [],
+    balanceChanges: (changes.results || []).map(row => ({
+      ...row,
+      wallet: walletProvider(row.provider)?.name || row.provider
+    }))
+  });
+});
+
+// The owner has looked: the dashboard alert counts from now on.
+app.post("/api/review/seen", requireAuth, requireOwner, async c => {
+  await c.env.DB.prepare("UPDATE stores SET review_seen_at = datetime('now') WHERE id = ?").bind(c.get("user").store_id).run();
+  return c.json({ ok: true });
 });
 
 const LEDGER_LIMIT = 500;
@@ -1679,6 +1751,18 @@ app.post("/api/transactions", requireAuth, async c => {
   const subscription = c.get("subscription");
   if (!canRecordAt(subscription, createdAt)) return readOnlyResponse(c, subscription);
 
+  // A cashier records only during a shift, so every cashier record counts in
+  // a drawer check. (A record made offline counts if a shift was open when it
+  // was made.) The owner may record without one.
+  if (user.role !== "owner") {
+    const shift = await c.env.DB.prepare(`
+      SELECT id FROM shifts WHERE user_id = ?1 AND opened_at <= ?2 AND (closed_at IS NULL OR closed_at >= ?2) LIMIT 1
+    `).bind(user.id, createdAtSql).first();
+    if (!shift) {
+      return c.json({ error: "Open a shift first: count the cash in the drawer and tap Open shift on the Home screen.", needsShift: true }, 409);
+    }
+  }
+
   const wallet = await loadWallet(c.env.DB, storeId, provider.id);
   if (!wallet || !wallet.enabled) {
     return c.json({ error: `The ${provider.name} wallet is turned off for this store.` }, 400);
@@ -1762,12 +1846,21 @@ app.post("/api/transactions/:reference/void", requireAuth, requireWritable, asyn
     return c.json({ error: "Say why this record is being voided (3 to 120 characters)." }, 400);
   }
   const row = await c.env.DB.prepare(`
-    SELECT id, type, rail, amount_cents, wallet_fee_cents, user_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
+    SELECT id, type, rail, amount_cents, wallet_fee_cents, user_id, shift_id, voided_at FROM transactions WHERE store_id = ? AND reference = ?
   `).bind(user.store_id, reference).first();
   if (!row) return c.json({ error: "Transaction not found." }, 404);
   if (row.voided_at) return c.json({ error: "This transaction is already voided." }, 409);
-  if (user.role !== "owner" && row.user_id !== user.id) {
-    return c.json({ error: "Only the store owner or the cashier who recorded it can void this." }, 403);
+  // A cashier may fix their own mistake while the shift it was recorded in is
+  // still open; after that only the owner can void it, so cash cannot be
+  // taken by voiding a record once the drawer has been counted.
+  if (user.role !== "owner") {
+    if (row.user_id !== user.id) {
+      return c.json({ error: "Only the store owner or the cashier who recorded it can void this." }, 403);
+    }
+    const open = await openShiftRow(c.env.DB, user.id);
+    if (!open || row.shift_id !== open.id) {
+      return c.json({ error: "Only the store owner can void this now. You can void your own records only while the shift they were recorded in is open." }, 403);
+    }
   }
   // Voiding undoes the record's effect on the recorded balance of the wallet it
   // used. The record itself stays in the ledger, marked voided, for the audit trail.
@@ -1874,6 +1967,8 @@ function csvCell(value) {
 }
 
 app.get("/api/export", requireAuth, async c => {
+  // It lists customers' names and numbers, so only the owner downloads it.
+  if (c.get("user").role !== "owner") return c.json({ error: "Only the store owner can download the ledger." }, 403);
   const storeId = c.get("user").store_id;
   const conditions = ["t.store_id = ?"];
   const params = [storeId];
@@ -2090,7 +2185,8 @@ const STORE_EXPORT_TABLES = [
   { table: "wallets", where: "store_id = ?" },
   { table: "shifts", where: "store_id = ?" },
   { table: "transactions", where: "store_id = ?" },
-  { table: "payments", where: "store_id = ?" }
+  { table: "payments", where: "store_id = ?" },
+  { table: "wallet_balance_changes", where: "store_id = ?" }
 ];
 // What a restore puts back: the store's records and wallet balances. Its
 // people, plan and payments stay as they are now.
@@ -2399,6 +2495,7 @@ app.post("/api/admin/stores/:id/delete", ...adminOnly, async c => {
     c.env.DB.prepare("DELETE FROM transactions WHERE store_id = ?").bind(row.id),
     c.env.DB.prepare("DELETE FROM shifts WHERE store_id = ?").bind(row.id),
     c.env.DB.prepare("DELETE FROM store_invites WHERE store_id = ?").bind(row.id),
+    c.env.DB.prepare("DELETE FROM wallet_balance_changes WHERE store_id = ?").bind(row.id),
     c.env.DB.prepare("DELETE FROM wallets WHERE store_id = ?").bind(row.id),
     c.env.DB.prepare("DELETE FROM users WHERE store_id = ?").bind(row.id),
     c.env.DB.prepare("DELETE FROM stores WHERE id = ?").bind(row.id)

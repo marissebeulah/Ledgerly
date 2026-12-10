@@ -65,7 +65,7 @@ Moving the existing data from Cloudflare is a separate, one-time step: see [Movi
 - Never edit a migration that has already been applied; it is recorded in the `d1_migrations` table and will not run again.
 - There is no script that seeds the deployed database: the demo account has a publicly known password, and `npm run db:sql` refuses the demo seed for anything but a local file. Should it ever get there, `PRODUCTION=1` still blocks it from signing in.
 
-The app version shown at the bottom of **Profile & Security** (currently `2.18.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
+The app version shown at the bottom of **Profile & Security** (currently `2.19.0`) tells you which build is live; bump it in `public/app.js` and `package.json` when you ship a change.
 
 After a deploy, `npm run smoke -- https://<your address>` checks the live site read-only: it confirms the home page, manifest, service worker and bundled version are serving, that pages, files and the API send the same security headers, and that every sign-in endpoint rejects a bad password or code with 4xx instead of a server error. Without an address it checks the local server.
 
@@ -87,7 +87,7 @@ Every store runs on a plan:
 Prices, trial length and the grace period are set at the top of `src/app.js` (`PLANS`, `TRIAL_DAYS`, `GRACE_DAYS`). The app, the Plan & billing screen and the Terms page all read them from there. A new plan id also needs adding to the `plan` CHECK lists of the `stores` and `payments` tables (a table rebuild, as in `migrations/0013_two_year_plan.sql`).
 
 - A paid plan keeps recording for 3 days after it ends (`GRACE_DAYS`); a trial has no grace.
-- After that the store is **read-only**: people still sign in, view, print and export records and close their shift, but cannot record, void, sync balances, change wallets or fees, or invite cashiers. The server answers `402` with the reason.
+- After that the store is **read-only**: people still sign in, view records and close their shift (the owner can still print and export), but cannot record, void, sync balances, change wallets or fees, or invite cashiers. The server answers `402` with the reason.
 - Records a phone made **offline** before the end still sync later: the cashier already handed over or took the cash for them.
 - Plans never renew by themselves. Payments are recorded by the admin, and paid time starts when the current paid time or trial ends, so paying early never loses days.
 - Stores that existed before 2.16 got **Free access**, so nobody was locked out by the update.
@@ -290,23 +290,31 @@ Choose **From date** and **To date** to view an inclusive transaction date range
 
 Every record moves the wallet and the drawer in opposite directions, and the ledger shows both. **Cash-in** (the customer asks for wallet money): you send from the wallet, so its amount shows as **−**, and you collect cash, shown as **Cash +** (receipt + service fee). **Cash-out** (the customer sends you wallet money): the wallet amount shows as **+**, and the cash you hand over shows as **Cash −** (receipt − service fee). A **load** moves both like a cash-in. The totals show Cash-In sent, Cash-Out received, Load sent and Service fees, then **Wallet change** (cash-outs − cash-ins − loads − wallet fees), **Cash change** (the drawer over the range) and **Earnings** (service fees − wallet fees paid). The printed report has the same totals and a Wallet amount, Wallet fee, Service fee and Cash column for each record.
 
-These totals are calculated by the server over the whole range. The list shows the latest 500 records; when a range has more, a note says so and **Export** gives the full list.
+These totals are calculated by the server over the whole range. The list shows the latest 500 records; when a range has more, a note says so and **Export** gives the full list. **Print Report** and **Export** are the owner's only: they list customers' names and numbers, so cashiers see the ledger on screen but cannot download it.
 
 CSV exports include each record's **Wallet** and **Receipt Reference** (older records keep their original label), the cash that moved through the drawer (**Cash PHP**, + collected, − handed out), the signed wallet movement (**Wallet Change PHP**, − sent with its wallet fee, + received), who recorded each record, local time, and void details, plus fee-audit columns: the tier the amount falls in under that wallet's current fee settings, the fee that tier charges, and whether the recorded fee matches it (`Yes`/`No`). A `No` means the cashier changed the fee on that transaction.
 
 ### Voiding a record
 
-A record entered by mistake (a duplicate, a wrong amount) can be voided from the ledger with a reason. It stays in the ledger marked **Voided** with who voided it and why, drops out of every total and the shift's expected cash, and its effect on the recorded balance of the wallet it used is undone. Its receipt reference is freed, so the transaction can be recorded again correctly. The owner can void any record; a cashier can void only their own.
+A record entered by mistake (a duplicate, a wrong amount) can be voided from the ledger with a reason. It stays in the ledger marked **Voided** with who voided it and why, drops out of every total and the shift's expected cash, and its effect on the recorded balance of the wallet it used is undone. Its receipt reference is freed, so the transaction can be recorded again correctly. The owner can void any record. A cashier can void only their own records, and only while the shift they were recorded in is still open: once the drawer has been counted, only the owner can void, so cash cannot be taken by voiding a record after the count.
 
 ## Cash drawer shifts
 
-**Open shift** on the dashboard asks for the cash in the drawer. While the shift is open, the dashboard shows the expected drawer cash: starting cash + cash collected on cash-ins (receipt + fee) − cash handed out on cash-outs (receipt − fee). **Close shift** asks for the counted cash and shows whether the drawer balances or is over or short; the result is kept in **Shift history** (owners see every cashier's shifts, cashiers their own). Each cashier has their own shift, and a shift cannot be closed while records are still waiting to sync on that phone.
+**Open shift** on the dashboard asks for the cash in the drawer. While the shift is open, the dashboard shows the expected drawer cash: starting cash + cash collected on cash-ins (receipt + fee) − cash handed out on cash-outs (receipt − fee). **Close shift** asks for the counted cash and shows whether the drawer balances or is over or short; the result is kept in **Shift history** (owners see every cashier's shifts, cashiers their own). Each cashier has their own shift, and a shift cannot be closed while records are still waiting to sync on that phone. A cashier must have a shift open to record (the server refuses otherwise, and the app offers **Open shift**), so every cashier record counts in a drawer check; a record made offline counts if a shift was open when it was made. The owner may record without a shift.
+
+### Owner review: voids and balance changes
+
+Every **Sync balance** that changes a wallet's recorded balance is logged with who made it, when, and the balance before and after (`wallet_balance_changes`, migration `0014_balance_history.sql`). When a cashier voids a record or changes a balance, the owner's dashboard shows a **Check your cashiers’ changes** card; **Review** (also **Voids & balance changes** on the dashboard) lists the last 30 days of both, newest first, with the ones the owner has not seen marked **New**. Opening it clears the card. A void followed by a balance change that hides the difference is the pattern to look for.
+
+### Cash-outs: check the money arrived
+
+The cash-out review sheet tells the cashier to open the store's own wallet app and check the money arrived before handing out cash. Ledgerly cannot see the wallet account, and customers' screenshots can be edited or faked.
 
 ## Team: cashiers sharing the store's wallets
 
 Each account belongs to a store. The person who signs up without an invite code becomes the store's **owner**; migration `0007_stores_shifts_offline.sql` made every existing account the owner of its own store, with its wallet, fees and ledger unchanged.
 
-The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, sets their own password, and confirms the code emailed to them. Invite codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs, sync the balance, show the QR, and run their own shifts on the store's shared wallets and ledger; only the owner can turn wallets on or off and change their details, QR codes, fees and the team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
+The owner opens **Team** and taps **Create invite code**. The cashier chooses **Create a new account**, enters the code in **Store invite code**, sets their own password, and confirms the code emailed to them. Invite codes work once and expire after 7 days. Cashiers record cash-ins and cash-outs (during their own open shift), sync the balance (logged for the owner to review), show the QR, and run their own shifts on the store's shared wallets and ledger; only the owner can turn wallets on or off and change their details, QR codes, fees and the team. Two people recording at the same moment both succeed: the balance moves relative to its current value. **Remove** signs a cashier out at once and blocks their sign-in; their past records keep their name.
 
 ## Recording while offline
 
