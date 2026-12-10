@@ -3,14 +3,15 @@
 // that every authenticated endpoint still rejects anonymous callers. It never
 // writes data, so it is safe to run against production after any deploy.
 //
-//   npm run smoke                          # production URL
-//   npm run smoke -- http://127.0.0.1:8787 # local dev server
+//   npm run smoke -- https://<your-app-address>   # the hosted server
+//   npm run smoke                                # local dev server (npm run dev)
+// LEDGERLY_URL can name the address instead of the argument.
 
 import { readFile } from "node:fs/promises";
 
-// package.json is saved with a UTF-8 BOM, which JSON.parse rejects.
+// A UTF-8 BOM, if an editor adds one to package.json, would break JSON.parse.
 const pkg = JSON.parse((await readFile(new URL("../package.json", import.meta.url), "utf8")).replace(/^\uFEFF/, ""));
-const base = (process.argv[2] || "https://ledgerly.marissebeulah.workers.dev").replace(/\/+$/, "");
+const base = (process.argv[2] || process.env.LEDGERLY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const TIMEOUT_MS = 15000;
 
 const results = [];
@@ -67,8 +68,8 @@ await expect("manifest is valid JSON", "/manifest.webmanifest", {}, response => 
   }
 });
 
-// Static files are served by Cloudflare with public/_headers; the API by the
-// Worker. Both must send the same security headers.
+// Pages, static files and the API all go through src/app.js, which adds the
+// security headers: each must send the same ones.
 const SECURITY_HEADERS = [
   "content-security-policy",
   "x-content-type-options",
@@ -88,7 +89,7 @@ for (const path of ["/", "/app.js", "/vendor/tesseract/tesseract.min.js"]) {
     if (response.status !== 200) return `HTTP ${response.status}`;
     if (!workerHeaders) return "no API headers to compare";
     const differs = SECURITY_HEADERS.filter(name => response.headers.get(name) !== workerHeaders.get(name));
-    return differs.length ? `differs from the API: ${differs.join(", ")} (keep public/_headers in step with src/worker.js)` : true;
+    return differs.length ? `differs from the API: ${differs.join(", ")} (see the headers middleware in src/app.js)` : true;
   });
 }
 
@@ -104,12 +105,51 @@ await expect("wallet fee is in the bundle", "/app.js", {}, response =>
     : "wallet fee field is missing"
 );
 
+await expect("Load screen is in the bundle", "/app.js", {}, response =>
+  response.body.includes("function loadView") && response.body.includes("reviewProductInput") &&
+  response.body.includes('id="loadReceiptInput"')
+    ? true
+    : "Load screen is missing"
+);
+
+await expect("Load tab is in the app shell", "/", {}, response =>
+  response.body.includes('data-view="load"') ? true : "Load tab is missing"
+);
+
+for (const [name, path, title] of [
+  ["Terms of Service page serves", "/terms", "Terms of Service"],
+  ["Privacy Policy page serves", "/privacy", "Privacy Policy"]
+]) {
+  await expect(name, path, {}, response => {
+    if (response.status >= 300 && response.status < 400) return `redirects to ${response.headers.get("location")}`;
+    return response.status === 200 && response.body.includes(title) ? true : `HTTP ${response.status}, no "${title}"`;
+  });
+}
+
+await expect("public plan prices serve", "/api/public/plans", {}, response => {
+  try {
+    const data = JSON.parse(response.body);
+    return Array.isArray(data.plans) && data.plans.length && data.trialDays > 0 ? true : "plans missing";
+  } catch {
+    return "not JSON";
+  }
+});
+
+await expect("plan, forgot-password and admin screens are in the bundle", "/app.js", {}, response =>
+  ["function openPlans", "function showForgotPassword", "function openAdmin", "paintSubscriptionBanner"].every(part => response.body.includes(part))
+    ? true
+    : "a 2.16 screen is missing"
+);
+
 await expect("service worker serves", "/service-worker.js", {}, response =>
   response.status === 200 && /addEventListener\(\s*["']fetch["']/.test(response.body) ? true : "no fetch handler"
 );
 
-await expect("security strip is present in bundle", "/app.js", {}, response =>
-  response.body.includes("securityStripText") ? true : "strip markup missing"
+await expect("sign-in and sign-up ask for an emailed code", "/app.js", {}, response =>
+  ["function showSignInVerification", "function showSignupEmailCode", "/api/auth/register/confirm"].every(part => response.body.includes(part)) &&
+  !response.body.includes("/api/me/two-factor")
+    ? true
+    : "an email-code screen is missing, or the retired authenticator screens are still in the bundle"
 );
 
 await expect("GCash wallet flow is present without bank/top-up UI", "/app.js", {}, response =>
@@ -190,10 +230,6 @@ await expect("anonymous /api/me is rejected", "/api/me", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
 );
 
-await expect("anonymous recovery-code count is rejected", "/api/me/recovery-codes", {}, response =>
-  response.status === 401 ? true : `expected 401, got ${response.status}`
-);
-
 await expect("cash-in calculator, offline queue, shifts and team are in the bundle", "/app.js", {}, response =>
   response.status === 200 &&
   response.body.includes("computeCashInPlan") &&
@@ -234,20 +270,17 @@ for (const [name, path, method] of [
   ["anonymous void is rejected", "/api/transactions/INP-00000000-000000000/void", "POST"],
   ["anonymous ledger read is rejected", "/api/transactions?from=2026-01-01&to=2026-01-01", "GET"],
   ["anonymous wallet list is rejected", "/api/wallets", "GET"],
-  ["anonymous wallet on/off is rejected", "/api/wallet/enabled", "POST"]
+  ["anonymous wallet on/off is rejected", "/api/wallet/enabled", "POST"],
+  ["anonymous plan read is rejected", "/api/subscription", "GET"],
+  ["anonymous admin store list is rejected", "/api/admin/stores", "GET"],
+  ["anonymous admin payment is rejected", "/api/admin/stores/1/payments", "POST"],
+  ["anonymous admin restore is rejected", "/api/admin/stores/1/restore", "POST"],
+  ["anonymous admin delete is rejected", "/api/admin/stores/1/delete", "POST"]
 ]) {
   await expect(name, path, method === "POST"
     ? { method, headers: { "content-type": "application/json" }, body: "{}" }
     : {}, response => response.status === 401 ? true : `expected 401, got ${response.status}`);
 }
-
-await expect("anonymous authenticator confirm is rejected", "/api/me/two-factor/confirm", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ code: "000000" })
-}, response =>
-  response.status === 401 ? true : `expected 401, got ${response.status}`
-);
 
 await expect("anonymous dashboard is rejected", "/api/dashboard", {}, response =>
   response.status === 401 ? true : `expected 401, got ${response.status}`
@@ -277,12 +310,13 @@ await expect("top-up API is removed", "/api/topup", {}, response =>
 
 for (const [name, path] of [
   ["bad password is rejected", "/api/auth/login"],
-  ["bad recovery code is rejected", "/api/auth/login/recovery"]
+  ["bad sign-in code is rejected", "/api/auth/login/verify"],
+  ["bad sign-up code is rejected", "/api/auth/register/confirm"]
 ]) {
   await expect(name, path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "smoke-test@example.com", password: "definitely-wrong", code: "WRONGCODE1" })
+    body: JSON.stringify({ email: "smoke-test@example.com", password: "definitely-wrong", code: "000000" })
   }, response =>
     response.status === 401 || response.status === 400 ? true : `expected 400/401, got ${response.status}`
   );

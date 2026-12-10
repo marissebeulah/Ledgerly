@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ledgerly copy kit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: plain, warm, counter-side; written for outlet owners, laid out for whoever posts it.
+   IDEA: the kit behaves like a launch pack handed over at the shop counter: the real app, then the words to sell it.
+   PICTURE: the captioned 9:16 walkthrough playing in a phone, beside the headline in the chosen language.
+   COLOUR and TYPE: Ledgerly's own navy #0f172a, white, mint #34d399 accent; Plus Jakarta Sans titles, Inter text (the app's faces).
+   LAYOUT: navy hero with language switch, a snapshot strip, then copy blocks each with its own Copy button, files and notes last. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fa,#0b1120);--card:light-dark(#ffffff,#121b2e);--ink:light-dark(#0b1c30,#e6ebf3);--soft:light-dark(#526077,#9aa7bb);--line:light-dark(#e3e8f0,#24304a);--navy:#0f172a;--mint:#34d399;--mintink:light-dark(#047857,#6ee7b7)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Plus Jakarta Sans",Inter,sans-serif;margin:0;text-wrap:balance}
+h2{font-size:clamp(26px,3.2vw,34px);line-height:1.1}
+h3{font-size:18px;line-height:1.3}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+html{scroll-padding-top:72px}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+
+.hero{background:var(--navy);color:#fff;padding-bottom:clamp(36px,5vw,72px)}
+.top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:clamp(28px,4vw,52px)}
+.mark{display:flex;align-items:center;gap:12px;font:700 20px "Plus Jakarta Sans",sans-serif}
+.mark b{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:#fff;color:var(--navy);font-weight:800}
+.mark span{font:500 15px Inter,sans-serif;color:#94a3b8}
+.langs{display:flex;gap:6px;background:#1e293b;padding:5px;border-radius:999px}
+.langs button{min-height:44px;padding:0 20px;border:0;border-radius:999px;background:transparent;color:#cbd5e1;font-weight:600}
+.langs button[aria-selected=true]{background:var(--mint);color:#06281d}
+.heroGrid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:clamp(28px,5vw,72px);align-items:center}
+.hero h1{font-size:clamp(36px,5.4vw,64px);line-height:1.03;letter-spacing:-.02em}
+.hero .bio{font-size:18px;color:#cbd5e1;max-width:56ch;margin:22px 0 28px}
+.alts{display:grid;gap:10px;margin:0;padding:0;list-style:none}
+.alts li{display:flex;gap:12px;align-items:center;justify-content:space-between;border:1px solid #334155;border-radius:14px;padding:10px 10px 10px 16px;color:#e2e8f0}
+.phone{justify-self:center;width:min(100%,330px);aspect-ratio:9/16;border-radius:34px;background:#1e293b;padding:10px;box-shadow:0 30px 60px -20px #000a,0 0 0 1px #334155}
+.phone video{width:100%;height:100%;border-radius:26px;display:block;background:#0f172a;object-fit:cover}
+.vidnote{text-align:center;color:#94a3b8;font-size:14px;margin-top:12px}
+
+.nav{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--card);border-bottom:1px solid var(--line)}
+.nav a{flex:none;color:var(--ink);text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600;font-size:15px}
+.nav a:hover{background:var(--bg)}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+
+.shots{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 2px 18px;margin-top:22px}
+.shots figure{flex:0 0 clamp(190px,22vw,250px);margin:0;scroll-snap-align:start}
+.shots img{width:100%;aspect-ratio:390/844;object-fit:cover;border-radius:22px;border:1px solid var(--line);display:block;background:var(--card)}
+.shots figcaption{font-size:14px;line-height:1.4;margin-top:10px;color:var(--soft)}
+.shots figcaption code{display:block;font-size:12px;margin-top:4px;color:var(--soft);opacity:.8}
+.row{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.arrows{display:flex;gap:8px}
+.arrows button{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px}
+
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,2.4vw,28px)}
+.card.wide{grid-column:1/-1}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.copy{flex:none;min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-weight:600;font-size:14px}
+.copy.done{background:var(--mint);border-color:var(--mint);color:#06281d}
+.text{white-space:pre-wrap;max-width:68ch}
+.lede{font-size:18px;max-width:64ch;margin:0 0 22px}
+.steps{margin:0 0 26px;padding-left:22px;max-width:68ch}.steps li{margin-bottom:10px;padding-left:4px}
+.feat{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px 28px;margin:0 0 26px;padding:0;list-style:none}
+.feat li{border-top:1px solid var(--line);padding-top:12px}.feat strong{display:block;font-family:"Plus Jakarta Sans",sans-serif}
+.feat span{color:var(--soft);font-size:15px}
+.price{display:flex;flex-wrap:wrap;gap:12px;margin:10px 0}
+.price div{flex:1 1 160px;border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.price b{display:block;font:700 20px "Plus Jakarta Sans",sans-serif;white-space:nowrap}
+.trial{color:var(--mintink);font-weight:600}
+.muted{color:var(--soft);font-size:15px}
+.sub{margin:26px 0 10px}
+dl{margin:0}dt{font-weight:600;margin-top:12px}dd{margin:2px 0 0;color:var(--soft)}
+.tags{color:var(--mintink);font-weight:600;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--soft);font-weight:600;border-top:0}
+td.t{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--soft);width:4.5em}
+.files li{margin-bottom:6px}.files code{font-size:14px;overflow-wrap:anywhere}
+.notes li{margin-bottom:8px;max-width:72ch}
+@media(max-width:860px){.heroGrid{grid-template-columns:1fr}.phone{width:min(78vw,320px)}.grid{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:13px}.langs button{padding:0 14px}.hero .bio{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.shots{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero band">
+  <div class="wrap">
+    <div class="top">
+      <div class="mark"><b>L</b>Ledgerly <span>copy kit</span></div>
+      <div class="langs" role="tablist" aria-label="Language" id="langs"></div>
+    </div>
+    <div class="heroGrid">
+      <div>
+        <h1 id="h1">Every cash-in, cash-out and load, recorded right.</h1>
+        <p class="bio" id="bio"></p>
+        <ul class="alts" id="alts"></ul>
+      </div>
+      <div>
+        <div class="phone"><video id="vid" muted loop playsinline autoplay controls preload="metadata"></video></div>
+        <p class="vidnote" id="vidnote">1:27 · 1080×1920 · silent, captions built in</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+  <a href="#snapshots">Snapshots</a><a href="#page-copy">Page copy</a><a href="#social">Social posts</a><a href="#captions">Video captions</a><a href="#files">Files and notes</a>
+</nav>
+
+<main>
+  <section class="band" id="snapshots">
+    <div class="wrap">
+      <div class="row"><h2 id="tShots">Snapshots</h2><div class="arrows"><button type="button" id="prev" aria-label="Previous snapshots">‹</button><button type="button" id="next" aria-label="Next snapshots">›</button></div></div>
+      <div class="shots" id="shots" tabindex="0" aria-label="Snapshots"></div>
+      <p class="muted">Demo store and customers are fictional. Full-size files (1170×2532) are in <code>marketing/snapshots</code>.</p>
+    </div>
+  </section>
+
+  <section class="band" id="page-copy" style="padding-top:0">
+    <div class="wrap">
+      <h2 id="tLanding">Website / page copy</h2>
+      <div class="grid">
+        <article class="card wide" id="landing"></article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="social" style="padding-top:0">
+    <div class="wrap">
+      <h2>Social posts</h2>
+      <div class="grid">
+        <article class="card" id="fb"></article>
+        <div style="display:grid;gap:20px;align-content:start">
+          <article class="card" id="short"></article>
+          <article class="card" id="heads"></article>
+          <article class="card" id="bioCard"></article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="captions" style="padding-top:0">
+    <div class="wrap"><div class="grid"><article class="card wide" id="capCard"></article></div></div>
+  </section>
+
+  <section class="band" id="files" style="padding-top:0">
+    <div class="wrap">
+      <div class="grid">
+        <article class="card">
+          <h3>Files on your computer</h3>
+          <p class="muted">In <code>d:\Systems\Ledgerly\marketing</code> (not committed to git):</p>
+          <ul class="files">
+            <li><code>video/ledgerly-en.mp4</code>, <code>-tl.mp4</code>, <code>-ceb.mp4</code>: ready for Reels, TikTok and Stories</li>
+            <li><code>snapshots/</code>: 13 full-size phone screenshots</li>
+            <li><code>copy/ledgerly-copy-en.txt</code>, <code>-tl.txt</code>, <code>-ceb.txt</code>: all the copy as plain text</li>
+            <li><code>copy-data.js</code>: the source this page and the text files read from</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>Before you post</h3>
+          <ul class="notes">
+            <li>The calls to action say “Send us a message”. Add your page link or number where you post.</li>
+            <li>The videos have no sound, so add music in CapCut or the app you post from.</li>
+            <li>The Tagalog and Bisaya are written to sound natural, with the English words outlets really use (cash-in, load, receipt). A quick read by a native speaker from your area is still worth it.</li>
+            <li>Keep the disclaimer near any copy that names GCash, Maya, GoTyme or MariBank.</li>
+            <li>Prices and features match Ledgerly 2.16.1. Update them here if the plans change.</li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="copy-data.js"></script>
+<script>
+{
+  const C = window.LEDGERLY_COPY;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const ids = C.langs.map(l => l.id);
+  let lang = ids.includes(location.hash.slice(1)) ? location.hash.slice(1) : "en";
+  const texts = {};
+  const copyBtn = (key, label = "Copy") => `<button type="button" class="copy" data-copy="${key}">${label}</button>`;
+  const head = (title, key) => `<div class="head"><h3>${esc(title)}</h3>${copyBtn(key)}</div>`;
+
+  function landingText(l) {
+    const p = C.pricing[l];
+    return [C.headlines[l][0], "", C.intro[l], "", C.labels[l].how, ...C.steps[l].map((s, i) => `${i + 1}. ${s}`), "",
+      C.labels[l].features, ...C.features[l].map(([a, b]) => `• ${a}: ${b}`), "",
+      C.labels[l].pricing, p.trial, ...p.plans.map(([a, b]) => `${a}: ${b}`), p.note, "",
+      C.labels[l].faq, ...C.faq[l].flatMap(([q, a]) => [q, a, ""]), C.disclaimer[l]].join("\n");
+  }
+
+  function render() {
+    const L = C.labels[lang];
+    document.documentElement.lang = lang === "ceb" ? "ceb" : lang === "tl" ? "tl" : "en";
+    document.getElementById("langs").innerHTML = C.langs.map(l => `<button type="button" role="tab" id="tab-${l.id}" aria-selected="${l.id === lang}" data-lang="${l.id}">${esc(l.name)}</button>`).join("");
+    document.getElementById("h1").textContent = C.headlines[lang][0];
+    document.getElementById("bio").textContent = C.bio[lang];
+    texts.h0 = C.headlines[lang][0];
+    document.getElementById("alts").innerHTML = C.headlines[lang].slice(1).map((h, i) => { texts["h" + (i + 1)] = h; return `<li><span>${esc(h)}</span>${copyBtn("h" + (i + 1))}</li>`; }).join("");
+
+    const vid = document.getElementById("vid");
+    const src = `video/ledgerly-${lang}.mp4`;
+    if (!vid.src.endsWith(src)) { vid.poster = `video/poster-${lang}.jpg`; vid.src = src; vid.play?.().catch(() => {}); }
+
+    document.getElementById("tShots").textContent = L.snapshots;
+    document.getElementById("shots").innerHTML = C.snapshots.map(s => `<figure><img loading="lazy" src="web/${esc(s.file)}" alt="${esc(s[lang])}"><figcaption>${esc(s[lang])}<code>snapshots/ledgerly-${esc(s.file)}</code></figcaption></figure>`).join("");
+
+    document.getElementById("tLanding").textContent = L.landing;
+    const p = C.pricing[lang];
+    texts.landing = landingText(lang);
+    document.getElementById("landing").innerHTML = `${head(C.headlines[lang][0], "landing")}
+      <p class="lede">${esc(C.intro[lang])}</p>
+      <h3 class="sub">${esc(L.how)}</h3><ol class="steps">${C.steps[lang].map(s => `<li>${esc(s)}</li>`).join("")}</ol>
+      <h3 class="sub">${esc(L.features)}</h3><ul class="feat">${C.features[lang].map(([a, b]) => `<li><strong>${esc(a)}</strong><span>${esc(b)}</span></li>`).join("")}</ul>
+      <h3 class="sub">${esc(L.pricing)}</h3><p class="trial">${esc(p.trial)}</p>
+      <div class="price">${p.plans.map(([a, b]) => `<div><span class="muted">${esc(a)}</span><b>${esc(b)}</b></div>`).join("")}</div>
+      <p class="muted">${esc(p.note)}</p>
+      <h3 class="sub">${esc(L.faq)}</h3><dl>${C.faq[lang].map(([q, a]) => `<dt>${esc(q)}</dt><dd>${esc(a)}</dd>`).join("")}</dl>
+      <h3 class="sub">${esc(L.disclaimer)}</h3><p class="muted">${esc(C.disclaimer[lang])}</p>`;
+
+    texts.fb = C.facebook[lang];
+    document.getElementById("fb").innerHTML = head(L.facebook, "fb") + `<div class="text">${esc(C.facebook[lang])}</div>`;
+    texts.short = `${C.short[lang]}\n\n${C.hashtags}`;
+    document.getElementById("short").innerHTML = head(L.short, "short") + `<div class="text">${esc(C.short[lang])}</div><div class="tags">${esc(C.hashtags)}</div>`;
+    texts.heads = C.headlines[lang].join("\n");
+    document.getElementById("heads").innerHTML = head(L.headlines, "heads") + `<div class="text">${C.headlines[lang].map(esc).join("\n")}</div>`;
+    texts.bio = C.bio[lang];
+    document.getElementById("bioCard").innerHTML = head(L.bio, "bio") + `<div class="text">${esc(C.bio[lang])}</div><p class="muted">${C.bio[lang].length} characters</p>`;
+
+    const cap = C.captions;
+    texts.caps = cap[lang].map((c, i) => `${cap.at[i]}  ${c}`).join("\n");
+    document.getElementById("capCard").innerHTML = head(L.captions, "caps") +
+      `<p class="muted">Already burned into <code>video/ledgerly-${lang}.mp4</code>. Use them as subtitles or a voice-over script if you re-edit.</p>
+       <table><thead><tr><th>Time</th><th>Caption</th></tr></thead><tbody>${cap[lang].map((c, i) => `<tr><td class="t">${cap.at[i]}</td><td>${esc(c)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  document.addEventListener("click", async e => {
+    const t = e.target.closest("[data-lang]");
+    if (t) { lang = t.dataset.lang; history.replaceState(null, "", "#" + lang); render(); document.getElementById("tab-" + lang)?.focus(); return; }
+    const b = e.target.closest("[data-copy]");
+    if (b) {
+      try { await navigator.clipboard.writeText(texts[b.dataset.copy] || ""); b.textContent = "Copied"; b.classList.add("done"); }
+      catch { b.textContent = "Select and copy"; }
+      setTimeout(() => { b.textContent = "Copy"; b.classList.remove("done"); }, 1800);
+    }
+  });
+  document.getElementById("langs").addEventListener("keydown", e => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const i = (ids.indexOf(lang) + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length;
+    lang = ids[i]; history.replaceState(null, "", "#" + lang); render(); document.getElementById("tab-" + lang).focus();
+  });
+  const strip = document.getElementById("shots");
+  const step = dir => strip.scrollBy({ left: dir * (strip.querySelector("figure")?.offsetWidth + 18 || 260) * 2, behavior: "smooth" });
+  document.getElementById("prev").addEventListener("click", () => step(-1));
+  document.getElementById("next").addEventListener("click", () => step(1));
+  strip.addEventListener("keydown", e => { if (e.key === "ArrowRight") step(1); if (e.key === "ArrowLeft") step(-1); });
+  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (ids.includes(h) && h !== lang) { lang = h; render(); } });
+  render();
+}
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-const CACHE_NAME = "ledgerly-shell-v29";
+const CACHE_NAME = "ledgerly-shell-v36";
 const SHARE_CACHE = "ledgerly-share-v1";
 const SHARE_IMAGE_KEY = "/__shared-balance-image";
 const SHARE_TEXT_KEY = "/__shared-balance-text";
@@ -51,14 +51,21 @@ function offlineResponse(request) {
   return new Response("", { status: 504, statusText: "Offline" });
 }
 
+// Only the app itself is kept as the offline page: opening the Terms or
+// Privacy page must not replace it.
+function isAppPage(url) {
+  return url.pathname === "/" || url.pathname === "/index.html";
+}
+
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
+  const appPage = isAppPage(new URL(request.url));
   try {
     const response = await fetch(request);
-    if (response.ok) cache.put("/index.html", response.clone());
+    if (response.ok && appPage && !response.redirected) cache.put("/index.html", response.clone());
     return response;
   } catch (_) {
-    const cached = await cache.match("/index.html");
+    const cached = await cache.match(appPage ? "/index.html" : request);
     return cached || offlineResponse(request);
   }
 }

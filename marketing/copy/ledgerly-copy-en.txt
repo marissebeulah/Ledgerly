@@ -1,0 +1,104 @@
+LEDGERLY COPY (English)
+
+
+== Headlines ==
+Every cash-in, cash-out and load, recorded right.
+Put the calculator away. Ledgerly works out the fee.
+Your e-wallet outlet's ledger, in your pocket.
+
+
+== Short description ==
+Ledgerly is the ledger for e-wallet outlets. It works out the fee, reads the receipt and balances your drawer. GCash, Maya, GoTyme and MariBank. Free for 7 days.
+
+
+== Website / page copy ==
+Running a cash-in / cash-out counter means doing math all day: how much to send, how much fee to keep, how much cash should be in the drawer. Ledgerly does that math for you and keeps a clean record of every transaction, on the phone you already use.
+
+How cash-in works
+1. Type the cash the customer hands you and tap “fee included” or “fee on top”. Ledgerly shows exactly how much to send. (₱1,000 with the fee included: send ₱980, keep ₱20.)
+2. Tap Open GCash and send the money the way you always do.
+3. Add the receipt screenshot. Ledgerly reads the amount and reference number, checks that they match, and records the transaction.
+
+What it does
+• Four wallets, one app: GCash, Maya, GoTyme and MariBank, each with its own balance, QR and fees.
+• Your fees, your rules: Set fee tiers for each wallet, for example ₱10 up to ₱500, ₱20 up to ₱1,000, and 2% above.
+• Reads receipts on your phone: The screenshot is read on your device and never uploaded.
+• No double entries: The same receipt reference can't be recorded twice.
+• Load sales too: Reads the promo, amount and convenience fee from the load receipt.
+• Cash drawer shifts: Open with your starting cash. When you close, see right away if you're over or short.
+• Reports for any date: Earnings, cash and wallet totals. Print them or export to CSV for Excel.
+• Cashiers: Invite staff with a code. They record; you control the fees and settings.
+• Works without signal: Keep recording offline. It syncs when you're back online.
+• Installs like an app: On Android and iPhone, straight from the browser. No app store needed.
+• Protected sign-in: Password plus an authenticator code. Ledgerly never asks for your MPIN.
+
+Pricing
+Free for the first 7 days
+Monthly: ₱1,500
+Annual: ₱16,200 (save 10%)
+Lifetime: ₱25,000 one-time
+No auto-renewal: you pay only when you choose to renew.
+
+Questions
+Does Ledgerly hold my money?
+No. Your money stays in your GCash, Maya or other wallet. Ledgerly only keeps the records.
+
+Do I have to give my MPIN?
+Never. You type your MPIN only inside GCash.
+
+What if I lose signal?
+Keep recording. Everything uploads when you're back online.
+
+
+== Facebook post ==
+Running a GCash cash-in / cash-out counter? Meet Ledgerly.
+
+✅ Tells you exactly how much to send, whether the fee is included or on top
+✅ Reads your GCash receipt and records it for you
+✅ Won't let the same receipt be recorded twice
+✅ Tallies your drawer every shift, so you know right away if you're over or short
+✅ Works with GCash, Maya, GoTyme and MariBank
+
+No more calculator, no more notebook. Just your phone.
+
+Try it free for 7 days. Send us a message to get started.
+
+
+== Reels / TikTok caption ==
+Cash-in, cash-out and load: computed, recorded, and your drawer balanced. Try Ledgerly free for 7 days.
+
+#Ledgerly #CashInCashOut #EwalletOutlet #SariSariStore #NegosyoPH #ELoad
+
+
+== Video captions ==
+0:00  Secure sign-in with your authenticator code
+0:09  Every wallet, your balance and today's shift on one screen
+0:15  Cash-in: enter the cash, answer “Fee included?” and Ledgerly tells you exactly how much to send
+0:29  Add the GCash receipt. Ledgerly reads the amount and reference for you
+0:40  Recorded, with a receipt you can print
+0:47  Cash-out: show your QR, then add the receipt you received
+0:55  Selling load? Record it the same way
+1:00  GCash, Maya, GoTyme and MariBank, all in one app
+1:06  Today's earnings, cash and wallet totals, ready to print or export
+1:15  Close your shift and see right away if the drawer balances
+1:24  End card: Every cash-in, cash-out and load, recorded right. Try it free for 7 days.
+
+
+== Snapshots ==
+snapshots/ledgerly-02-dashboard.jpg: Your wallets, balance and shift at a glance
+snapshots/ledgerly-04-cash-in-calculator.jpg: Fee included or on top? Ledgerly works out what to send
+snapshots/ledgerly-05-cash-in-review.jpg: Reads the amount and reference from the receipt
+snapshots/ledgerly-06-cash-in-review-bottom.jpg: Check the details, then record
+snapshots/ledgerly-07-cash-in-recorded.jpg: Recorded, with a receipt you can print
+snapshots/ledgerly-08-cash-out-qr.jpg: Cash-out: the customer scans your QR
+snapshots/ledgerly-09-load.jpg: Load sales, recorded from the receipt
+snapshots/ledgerly-10-dashboard-maya.jpg: Switch between GCash, Maya, GoTyme and MariBank
+snapshots/ledgerly-11-ledger.jpg: Earnings, cash and wallet totals for any date
+snapshots/ledgerly-12-ledger-list.jpg: Every record shows which way the money moved
+snapshots/ledgerly-13-close-shift.jpg: Close the shift: the drawer balances
+snapshots/ledgerly-03-dashboard-shift.jpg: Today's fees and volume, right on the dashboard
+snapshots/ledgerly-01-sign-in.jpg: Protected sign-in
+
+
+== Disclaimer ==
+Ledgerly is an independent record-keeping app. It is not affiliated with, endorsed by, or connected to GCash, Maya, GoTyme or MariBank. Ledgerly does not hold funds or move money.

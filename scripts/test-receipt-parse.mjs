@@ -426,6 +426,77 @@ Reference No.
 Date
 20 Jun 2025 at 6:30 PM`,
     expect: { amount: 41250.50, reference: "", date: "20 Jun 2025 at 6:30 PM" }
+  },
+  // GCash GLoad receipts, as the app's three OCR passes read a real one (names,
+  // numbers and reference made up). The copy icon after the reference reads as
+  // a lone "0"; the contact's name sits in front of the number.
+  {
+    name: "GLoad: sparse read, labels and values on separate lines",
+    text: `9:40 GQ © 1 0m
+Gload
+X
+NEW SAYA ALL 99
+a
+f
+o,
++63 918 204 7735
+2
+Paid via GCash
+Amount
+99.00
+Convenience Fee
+3.00
+Total
+P 102.00
+Date
+Dec 04, 2026 9:40 PM
+Reference No.
+5307182460
+Mas swak na load`,
+    expect: { amount: 99, fee: 3, mobile: "09182047735", recipient: "", product: "NEW SAYA ALL 99", date: "Dec 04, 2026 9:40 PM" }
+  },
+  {
+    name: "GLoad: block read loses the amount column, copy icon after the reference",
+    text: `X
+NEW SAYA ALL 99
++63 918 204 7735
+Paid via GCash
+Amount
+Convenience Fee
+Total P 102.00
+Schedule for Autoload
+Date Dec 04, 2026 9:40 PM
+Reference No. 530718246 0
+"“Gload
+Mas swak na load`,
+    expect: { reference: "530718246", recipient: "", mobile: "09182047735", product: "NEW SAYA ALL 99" }
+  },
+  {
+    name: "GLoad: contrast read, name glued in front of the number",
+    text: `9:40 (£] 0 CRC [+ FN 3 ill =
+K
+Gload vd
+r h
+NEW SAYA ALL 99 ®
+{i RowenaDalisay +63918 2047735
+Paid via GCash
+Amount 99.00
+Convenience Fee 3.00
+Total P 102.00
+Schedule for Autoload
+Date Dec 04, 2026 9:40 PM |
+Reference No. 530718246 0`,
+    expect: { amount: 99, fee: 3, reference: "530718246", recipient: "Rowena Dalisay", mobile: "09182047735", product: "NEW SAYA ALL 99" }
+  },
+  {
+    name: "A send-money receipt has no load product",
+    text: `GCash
+Send Money
+You sent PHP 500.00
+to Juan Dela Cruz
+0917 123 4567
+Reference No. 1234567890123`,
+    expect: { amount: 500, product: "" }
   }
 ];
 
@@ -469,6 +540,15 @@ const mergeCases = [
       { reference: "1Z34567890123", confidence: 94 }
     ],
     expect: { reference: "1234567890123" }
+  },
+  {
+    name: "Merge: a GLoad receipt's three reads give the amount, fee, reference, name and product",
+    reads: [
+      { amount: 99, fee: 3, reference: "5307182460", recipient: "", mobile: "09182047735", product: "NEW SAYA ALL 99", confidence: 77 },
+      { amount: 102, fee: null, reference: "530718246", recipient: "", mobile: "09182047735", product: "NEW SAYA ALL 99", confidence: 81 },
+      { amount: 99, fee: 3, reference: "530718246", recipient: "Rowena Dalisay", mobile: "09182047735", product: "NEW SAYA ALL 99", confidence: 72 }
+    ],
+    expect: { amount: 99, fee: 3, reference: "530718246", recipient: "Rowena Dalisay", product: "NEW SAYA ALL 99" }
   }
 ];
 for (const testCase of mergeCases) {

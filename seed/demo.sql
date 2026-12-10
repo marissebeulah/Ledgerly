@@ -1,8 +1,8 @@
 -- Local development demo data. Never apply this to a production database:
 -- the demo account uses a publicly known password.
 -- Password: Ledgerly123!
--- The demo account has no authenticator, so registering it again with the
--- same email walks through the authenticator setup.
+-- On a local dev server the demo account signs in with its password alone,
+-- with no emailed code.
 
 INSERT INTO users (name, email, password_hash, role)
 VALUES (

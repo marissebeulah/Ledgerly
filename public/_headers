@@ -1,7 +1,9 @@
-# Headers for the files Cloudflare serves straight from public/ (everything but
-# /api/*, /share-target and /vendor/*, which go through src/worker.js). They
-# must match the worker's: keep Content-Security-Policy in step with
+# Headers for the files Netlify's CDN serves straight from public/ (everything
+# but /api/* and /share-target, which run src/app.js). They must match the
+# ones src/app.js adds: keep Content-Security-Policy in step with
 # CONTENT_SECURITY_POLICY there. The smoke test compares the two.
+# Netlify joins the values when two rules set the same header, so each header
+# is set by one rule only.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -12,8 +14,28 @@
   Strict-Transport-Security: max-age=31536000
   Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'
 
+# Pages are never cached, so a new version shows at once.
+/
+  Cache-Control: no-store
 /index.html
+  Cache-Control: no-store
+/terms
+  Cache-Control: no-store
+/terms.html
+  Cache-Control: no-store
+/privacy
+  Cache-Control: no-store
+/privacy.html
   Cache-Control: no-store
 
 /service-worker.js
   Cache-Control: no-cache
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+
+/vendor/*
+  Cache-Control: public, max-age=604800
+
+/vendor/tesseract/lang/*
+  Content-Type: application/gzip

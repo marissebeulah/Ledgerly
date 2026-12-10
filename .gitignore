@@ -27,3 +27,9 @@ Thumbs.db
 # Real wallet receipts used to test the screenshot reader. They hold
 # customer numbers, so they stay on this computer.
 test-receipts/
+
+# Local development databases (npm run dev).
+.data/
+
+# The Netlify CLI's link to the site.
+.netlify/

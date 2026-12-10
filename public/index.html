@@ -11,6 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="Ledgerly">
   <meta name="mobile-web-app-capable" content="yes">
   <title>Ledgerly</title>
+  <meta name="description" content="Ledgerly is a record book for cash-in, cash-out and load stores. It is an independent app, not affiliated with any bank or e-wallet, and never asks for your wallet MPIN, passcode or OTP.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
   <link rel="icon" href="/ledgerly-icon.svg" type="image/svg+xml">
@@ -45,12 +46,16 @@
         <span>Dashboard</span>
       </button>
       <button class="nav-item" data-view="cash-in">
-        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-move_to_inbox"></use></svg>
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-outbox"></use></svg>
         <span>Cash In</span>
       </button>
       <button class="nav-item" data-view="cash-out">
-        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-outbox"></use></svg>
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-move_to_inbox"></use></svg>
         <span>Cash Out</span>
+      </button>
+      <button class="nav-item" data-view="load">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-phone_iphone"></use></svg>
+        <span>Load</span>
       </button>
       <button class="nav-item" data-view="ledger">
         <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-receipt_long"></use></svg>
@@ -65,7 +70,10 @@
   </div>
 
   <noscript>
-    <div class="noscript-note">Ledgerly needs JavaScript to run on this device. Enable JavaScript in your browser, then reload.</div>
+    <div class="noscript-note">
+      <p>Ledgerly is a record book for cash-in, cash-out and load stores. It needs JavaScript to run on this device. Enable JavaScript in your browser, then reload.</p>
+      <p>Ledgerly is an independent app and is not affiliated with GCash, Maya, GoTyme, MariBank or any bank or e-wallet. It never asks for your wallet MPIN, passcode or OTP. <a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
+    </div>
   </noscript>
 
   <script src="/vendor/qrcode.min.js"></script>

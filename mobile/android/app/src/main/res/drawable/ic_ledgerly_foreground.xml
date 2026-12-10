@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ledgerly mark (public/icons/icon-maskable-512.png) as a vector, sized to
+     stay inside the adaptive icon's 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#131B2E"
+        android:strokeColor="#DCE9FF"
+        android:strokeWidth="2.5"
+        android:pathData="M41,30h26a11,11 0 0 1 11,11v26a11,11 0 0 1 -11,11h-26a11,11 0 0 1 -11,-11v-26a11,11 0 0 1 11,-11z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M45.9,40.4h5.4v20.2h12v4.2h-17.4z" />
+</vector>
